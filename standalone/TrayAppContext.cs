@@ -238,9 +238,9 @@ internal sealed class TrayAppContext : ApplicationContext
         var header = new ToolStripMenuItem("● " + snap.StateText) { Enabled = false, Font = bold };
         var autoItem = new ToolStripMenuItem("自动回连：" + snap.AutoStatusText) { Enabled = false };
         var overlayItem = new ToolStripMenuItem("悬浮窗：" + snap.OverlayStatusText) { Enabled = false };
-        var lastItem = new ToolStripMenuItem("上次重连：" + (string.IsNullOrWhiteSpace(snap.LastReconnectText) ? "暂无" : snap.LastReconnectText)) { Enabled = false };
+        var lastItem = new ToolStripMenuItem("上次：" + (string.IsNullOrWhiteSpace(snap.LastReconnectText) ? "无" : snap.LastReconnectText)) { Enabled = false };
 
-        var reconnectItem = new ToolStripMenuItem("立即重新连接")
+        var reconnectItem = new ToolStripMenuItem("立即重连")
         {
             Enabled = !_steamBusy && !_exited && snap.DebugReady,
             Font = bold,
@@ -256,7 +256,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
         if (snap.State == SteamLinkState.DebugDisabled)
         {
-            var restartItem = new ToolStripMenuItem("重启 Steam 以启用回连…")
+            var restartItem = new ToolStripMenuItem("重启 Steam…")
             {
                 Enabled = !_steamBusy && !_exited,
                 Font = bold,
@@ -266,7 +266,7 @@ internal sealed class TrayAppContext : ApplicationContext
         }
         else if (snap.State == SteamLinkState.NotRunning)
         {
-            var startItem = new ToolStripMenuItem("启动 Steam（带重连支持）")
+            var startItem = new ToolStripMenuItem("启动 Steam…")
             {
                 Enabled = !_steamBusy && !_exited,
                 Font = bold,
@@ -280,13 +280,13 @@ internal sealed class TrayAppContext : ApplicationContext
         var settingsItem = new ToolStripMenuItem("设置…");
         settingsItem.Click += (_, _) => ShowSettingsWindow();
 
-        var logItem = new ToolStripMenuItem("打开运行日志");
+        var logItem = new ToolStripMenuItem("运行日志");
         logItem.Click += (_, _) => OpenLog();
 
-        var exitItem = new ToolStripMenuItem("退出 SteamRelink");
+        var exitItem = new ToolStripMenuItem("退出");
         exitItem.Click += (_, _) => ExitApp();
 
-        var versionItem = new ToolStripMenuItem("构建版本：" + BuildInfo.BuildNumber) { Enabled = false };
+        var versionItem = new ToolStripMenuItem("构建版本 " + BuildInfo.BuildNumber) { Enabled = false };
 
         _menu.Items.Add(settingsItem);
         _menu.Items.Add(logItem);

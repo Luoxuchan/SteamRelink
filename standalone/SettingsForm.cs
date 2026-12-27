@@ -1,14 +1,54 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace SteamRelink;
 
-internal sealed class SettingsForm : Form, IMessageFilter
+internal sealed class SettingsForm : Form
 {
     private const int HeaderHeight = 56;
     private const int FooterHeight = 56;
     private const int BodyTop = HeaderHeight;
-    private const int ContentHeight = 812;
+    private const int ContentHeight = 944;
     private const int WmMouseWheel = 0x020A;
+    private const int WhMouseLl = 14;
+    private const int WsExComposited = 0x02000000;
+
+    private delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint
+    {
+        public int X;
+        public int Y;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MsLlHookStruct
+    {
+        public NativePoint Pt;
+        public uint MouseData;
+        public uint Flags;
+        public uint Time;
+        public IntPtr DwExtraInfo;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr WindowFromPoint(NativePoint point);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr GetModuleHandle(string? lpModuleName);
 
     private static readonly Color BgDark = Color.FromArgb(27, 40, 56);       // #1b2838
     private static readonly Color BgHeader = Color.FromArgb(23, 26, 33);     // #171a21
@@ -30,8 +70,12 @@ internal sealed class SettingsForm : Form, IMessageFilter
     private readonly BufferedPanel _viewport = new();
     private readonly BufferedPanel _content = new();
     private readonly ScrollBarControl _scrollBar = new();
+    private readonly System.Windows.Forms.Timer _scrollTimer = new() { Interval = 15 };
+    private readonly Stopwatch _scrollClock = new();
     private double _scrollFraction;
-    private bool _messageFilterRegistered;
+    private double _scrollTarget;
+    private IntPtr _mouseHook = IntPtr.Zero;
+    private LowLevelMouseProc? _mouseHookProc;
     private readonly Bitmap _iconBitmap;
     private readonly Font _pillFont = new("Microsoft YaHei UI", 8.5f);
     private readonly Font _pillFontBold = new("Microsoft YaHei UI", 8.5f, FontStyle.Bold);
@@ -49,6 +93,7 @@ internal sealed class SettingsForm : Form, IMessageFilter
     private readonly List<Button> _mainOverlayButtons = new();
     private readonly List<Button> _friendsOverlayButtons = new();
     private readonly List<IconStyleOption> _iconStyleOptions = new();
+    private readonly List<OverlayStyleOption> _overlayStyleOptions = new();
     private Label _lblHideTrayTitle = null!;
     private Label _lblHideTrayHint = null!;
     private readonly Label _lblIntegration = new();
@@ -78,6 +123,7 @@ internal sealed class SettingsForm : Form, IMessageFilter
         LoadUiFromSettings();
         RecordLogicalLayout();
         ApplyDpiScale(DeviceDpi / 96f);
+        _scrollTimer.Tick += OnScrollTimerTick;
         RefreshScrollLayout();
 
         Shown += (_, _) =>
@@ -86,6 +132,18 @@ internal sealed class SettingsForm : Form, IMessageFilter
             RefreshScrollLayout();
             Activate();
         };
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            // Composite all child controls into one offscreen surface so moving the window or
+            // dragging the scrollbar quickly never smears / trails.
+            var cp = base.CreateParams;
+            cp.ExStyle |= WsExComposited;
+            return cp;
+        }
     }
 
     // ---------- UI construction ----------
@@ -198,15 +256,37 @@ internal sealed class SettingsForm : Form, IMessageFilter
 
         AddHint("主界面与好友界面可分别设置；点击即保存并生效。", 371);
 
-        _lblHideTrayTitle = AddRowLabel("隐藏托盘图标", 395);
-        _lblHideTrayHint = AddSubLabel("开启后隐藏托盘图标；仍可通过悬浮窗右键菜单打开设置", 413);
-        StyleToggle(_tgHideTray, 432, Y(398));
+        // ---- 悬浮窗图标风格（主界面与好友界面共用） ----
+        AddRowLabel("悬浮窗图标风格", 395);
+        var overlayStyleItems = new (OverlayIconStyle Style, string Label)[]
+        {
+            (OverlayIconStyle.Yagi, "八木天线"),
+            (OverlayIconStyle.Lightning, "闪电"),
+            (OverlayIconStyle.Refresh, "刷新按钮"),
+        };
+        for (var i = 0; i < overlayStyleItems.Length; i++)
+        {
+            var option = new OverlayStyleOption(overlayStyleItems[i].Style, overlayStyleItems[i].Label)
+            {
+                Location = new Point(22 + i * 155, Y(417)),
+                Size = new Size(146, 70),
+            };
+            option.Click += OnOverlayIconStyleClick;
+            _overlayStyleOptions.Add(option);
+            AddBody(option);
+        }
+        AddHint("默认八木天线；主界面与好友界面共用同一图标风格，点击即保存。", 493);
+        AddBody(CreateSeparator(517));
+
+        _lblHideTrayTitle = AddRowLabel("隐藏托盘图标", 527);
+        _lblHideTrayHint = AddSubLabel("开启后隐藏托盘图标；仍可通过悬浮窗右键菜单打开设置", 545);
+        StyleToggle(_tgHideTray, 432, Y(530));
         _tgHideTray.CheckedChanged += OnHideTrayChanged;
         AddBody(_tgHideTray);
-        AddBody(CreateSeparator(439));
+        AddBody(CreateSeparator(571));
 
         // ---- 托盘图标风格 ----
-        AddBody(CreateSectionLabel("托盘图标风格", 447));
+        AddBody(CreateSectionLabel("托盘图标风格", 579));
         var styleItems = new (TrayIconStyle Style, string Label)[]
         {
             (TrayIconStyle.Classic, "经典"),
@@ -218,22 +298,22 @@ internal sealed class SettingsForm : Form, IMessageFilter
         {
             var option = new IconStyleOption(styleItems[i].Style, styleItems[i].Label)
             {
-                Location = new Point(22 + i * 116, Y(469)),
+                Location = new Point(22 + i * 116, Y(601)),
                 Size = new Size(108, 70),
             };
             option.Click += OnTrayIconStyleClick;
             _iconStyleOptions.Add(option);
             AddBody(option);
         }
-        AddHint("圆形 Steam 风格：经典（八木天线）/ 极简（闪电）/ 霓虹（链环）/ 信号（电波）", 545);
-        AddBody(CreateSeparator(571));
+        AddHint("圆形 Steam 风格：经典（八木天线）/ 极简（闪电）/ 霓虹（链环）/ 信号（电波）", 677);
+        AddBody(CreateSeparator(703));
 
         // ---- 通知 ----
-        AddBody(CreateSectionLabel("通知", 579));
+        AddBody(CreateSectionLabel("通知", 711));
 
-        AddRowLabel("总通知", 601);
-        AddSubLabel("关闭后不再弹出任何系统通知（不影响日志与悬浮窗）", 619);
-        StyleToggle(_tgNotifyMaster, 432, Y(604));
+        AddRowLabel("总通知", 733);
+        AddSubLabel("关闭后不再弹出任何系统通知（不影响日志与悬浮窗）", 751);
+        StyleToggle(_tgNotifyMaster, 432, Y(736));
         _tgNotifyMaster.CheckedChanged += OnNotifyMasterChanged;
         AddBody(_tgNotifyMaster);
 
@@ -247,7 +327,7 @@ internal sealed class SettingsForm : Form, IMessageFilter
         };
         for (var i = 0; i < notifyItems.Length; i++)
         {
-            var top = Y(641 + i * 26);
+            var top = Y(773 + i * 26);
             var label = new Label
             {
                 AutoSize = true,
@@ -271,25 +351,25 @@ internal sealed class SettingsForm : Form, IMessageFilter
             AddBody(toggle);
         }
 
-        AddBody(CreateSeparator(779));
+        AddBody(CreateSeparator(911));
 
         // ---- Steam 启动集成 ----
-        AddBody(CreateSectionLabel("Steam 启动集成（可选）", 787));
+        AddBody(CreateSectionLabel("Steam 启动集成（可选）", 919));
         _lblIntegration.AutoSize = true;
-        _lblIntegration.Location = new Point(22, Y(808));
+        _lblIntegration.Location = new Point(22, Y(940));
         _lblIntegration.ForeColor = TextDim;
         _lblIntegration.Text = "Steam 启动项带参数：检测中…";
         AddBody(_lblIntegration);
 
-        StyleSmallButton(_btnIntegrationApply, "启用…", new Point(296, Y(802)), new Size(86, 26));
+        StyleSmallButton(_btnIntegrationApply, "启用…", new Point(296, Y(934)), new Size(86, 26));
         _btnIntegrationApply.Click += OnIntegrationApplyClick;
         AddBody(_btnIntegrationApply);
 
-        StyleSmallButton(_btnIntegrationRevert, "撤销", new Point(390, Y(802)), new Size(86, 26));
+        StyleSmallButton(_btnIntegrationRevert, "撤销", new Point(390, Y(934)), new Size(86, 26));
         _btnIntegrationRevert.Click += OnIntegrationRevertClick;
         AddBody(_btnIntegrationRevert);
 
-        AddHint("让 Steam 启动时带上 -cef-enable-debugging（修改启动项与快捷方式）", 832);
+        AddHint("让 Steam 启动时带上 -cef-enable-debugging（修改启动项与快捷方式）", 964);
 
         // ---- fixed footer ----
         var footer = new Panel
@@ -505,41 +585,132 @@ internal sealed class SettingsForm : Form, IMessageFilter
             return;
         var maxScroll = Math.Max(0, _content.Height - _viewport.Height);
         if (maxScroll <= 0)
+        {
             _scrollFraction = 0;
+            _scrollTarget = 0;
+            _scrollTimer.Stop();
+        }
         var offset = (int)Math.Round(_scrollFraction * maxScroll);
         var targetTop = -offset;
         if (_content.Top != targetTop)
+        {
             _content.Top = targetTop;
+            // Repaint the whole viewport so fast wheel / scrollbar drags never leave trails.
+            _viewport.Invalidate();
+        }
         _scrollBar.UpdateMetrics(_viewport.Height, _content.Height, _scrollFraction);
         _scrollBar.Visible = maxScroll > 0;
     }
 
     private void ScrollToFraction(double fraction)
     {
+        // Direct manipulation (dragging the slim scrollbar) stops any wheel glide in progress.
+        _scrollTimer.Stop();
         _scrollFraction = Math.Clamp(fraction, 0.0, 1.0);
+        _scrollTarget = _scrollFraction;
         RefreshScrollLayout();
     }
 
-    public bool PreFilterMessage(ref Message m)
+    private void ScrollByWheelDelta(int delta)
     {
-        if (m.Msg != WmMouseWheel || !Visible || IsDisposed)
-            return false;
-        if (Form.ActiveForm != this || !_scrollBar.Visible)
-            return false;
-        if (!_viewport.RectangleToScreen(_viewport.ClientRectangle).Contains(Cursor.Position))
-            return false;
-
-        var delta = (short)((long)m.WParam >> 16);
-        if (delta == 0)
-            return false;
         var maxScroll = _content.Height - _viewport.Height;
         if (maxScroll <= 0)
-            return false;
-
+            return;
         var notches = delta / 120.0;
         var step = _viewport.Height * 0.16 / maxScroll;
-        ScrollToFraction(_scrollFraction - notches * step);
-        return true;
+        _scrollTarget = Math.Clamp(_scrollTarget - notches * step, 0.0, 1.0);
+        if (!_scrollTimer.Enabled)
+        {
+            _scrollClock.Restart();
+            _scrollTimer.Start();
+        }
+    }
+
+    private void OnScrollTimerTick(object? sender, EventArgs e)
+    {
+        var dt = Math.Clamp(_scrollClock.Elapsed.TotalSeconds, 0.001, 0.05);
+        _scrollClock.Restart();
+        var diff = _scrollTarget - _scrollFraction;
+        if (Math.Abs(diff) < 0.0005)
+        {
+            _scrollFraction = _scrollTarget;
+            _scrollTimer.Stop();
+        }
+        else
+        {
+            // Exponential ease-out: glides smoothly to the accumulated wheel target (~55 ms time constant).
+            var alpha = 1.0 - Math.Exp(-dt / 0.055);
+            _scrollFraction += diff * alpha;
+        }
+        RefreshScrollLayout();
+    }
+
+    private void InstallMouseWheelHook()
+    {
+        if (_mouseHook != IntPtr.Zero)
+            return;
+        _mouseHookProc = MouseWheelHookProc;
+        try
+        {
+            _mouseHook = SetWindowsHookEx(WhMouseLl, _mouseHookProc, GetModuleHandle(null), 0);
+            if (_mouseHook == IntPtr.Zero)
+                AppLog.Warn($"安装鼠标滚轮钩子失败：Win32 {Marshal.GetLastWin32Error()}");
+        }
+        catch (Exception ex)
+        {
+            _mouseHook = IntPtr.Zero;
+            _mouseHookProc = null;
+            AppLog.Warn("安装鼠标滚轮钩子异常：" + ex.Message);
+        }
+    }
+
+    private void UninstallMouseWheelHook()
+    {
+        if (_mouseHook == IntPtr.Zero)
+            return;
+        try
+        {
+            UnhookWindowsHookEx(_mouseHook);
+        }
+        catch
+        {
+            // Ignore cleanup failures during exit.
+        }
+        _mouseHook = IntPtr.Zero;
+        _mouseHookProc = null;
+    }
+
+    private IntPtr MouseWheelHookProc(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        try
+        {
+            if (nCode >= 0 && wParam == (IntPtr)WmMouseWheel && !IsDisposed && IsHandleCreated && Visible && Enabled && _scrollBar.Visible)
+            {
+                var info = Marshal.PtrToStructure<MsLlHookStruct>(lParam);
+                var cursor = new Point(info.Pt.X, info.Pt.Y);
+                // A low-level mouse hook receives the wheel even when another app is in the
+                // foreground, so the settings window scrolls whenever the cursor is over it.
+                // Only do so while our own window is actually visible at the cursor: if another
+                // window (or one of its children) covers that point, let the wheel pass through
+                // to that window instead of scrolling the settings page underneath it.
+                var hit = WindowFromPoint(info.Pt);
+                var root = hit == IntPtr.Zero ? IntPtr.Zero : GetAncestor(hit, 2); // GA_ROOT
+                if (root == Handle && _viewport.RectangleToScreen(_viewport.ClientRectangle).Contains(cursor))
+                {
+                    var delta = unchecked((short)((info.MouseData >> 16) & 0xFFFF));
+                    if (delta != 0)
+                    {
+                        ScrollByWheelDelta(delta);
+                        return (IntPtr)1;
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Never let an exception escape into the Win32 hook chain.
+        }
+        return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -554,11 +725,7 @@ internal sealed class SettingsForm : Form, IMessageFilter
         {
             // Ignore DPI setup failures during handle creation.
         }
-        if (!_messageFilterRegistered)
-        {
-            Application.AddMessageFilter(this);
-            _messageFilterRegistered = true;
-        }
+        InstallMouseWheelHook();
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -579,12 +746,16 @@ internal sealed class SettingsForm : Form, IMessageFilter
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
-        if (_messageFilterRegistered)
-        {
-            Application.RemoveMessageFilter(this);
-            _messageFilterRegistered = false;
-        }
+        _scrollTimer.Stop();
+        UninstallMouseWheelHook();
         base.OnFormClosed(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+            UninstallMouseWheelHook();
+        base.Dispose(disposing);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -609,7 +780,9 @@ internal sealed class SettingsForm : Form, IMessageFilter
         if (IsDisposed)
             return;
         RefreshFromSystem();
+        _scrollTimer.Stop();
         _scrollFraction = 0;
+        _scrollTarget = 0;
         RefreshScrollLayout();
         if (!Visible)
             Show();
@@ -700,6 +873,9 @@ internal sealed class SettingsForm : Form, IMessageFilter
 
         foreach (var option in _iconStyleOptions)
             option.Selected = option.Style == _settings.TrayIconStyle;
+
+        foreach (var option in _overlayStyleOptions)
+            option.Selected = option.Style == _settings.OverlayIconStyle;
     }
 
     private void ApplyPillStyle(Button button, bool selected)
@@ -775,6 +951,14 @@ internal sealed class SettingsForm : Form, IMessageFilter
         if (sender is not IconStyleOption option || _settings.TrayIconStyle == option.Style)
             return;
         _settings.TrayIconStyle = option.Style;
+        Persist();
+    }
+
+    private void OnOverlayIconStyleClick(object? sender, EventArgs e)
+    {
+        if (sender is not OverlayStyleOption option || _settings.OverlayIconStyle == option.Style)
+            return;
+        _settings.OverlayIconStyle = option.Style;
         Persist();
     }
 

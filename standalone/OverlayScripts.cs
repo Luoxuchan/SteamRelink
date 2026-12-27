@@ -10,22 +10,27 @@ namespace SteamRelink;
 /// The overlay lives in a closed-off shadow root with fixed positioning in the top-right
 /// corner of each window (same area as the user-marked red boxes).
 /// Left click asks SteamRelink to reconnect; right click asks it to show the same context menu as the tray icon.
+/// Three monochrome icons are bundled in the DOM (Yagi antenna / lightning / refresh arrows); the
+/// active style is switched through button[data-icon] so settings changes apply without re-injecting.
+/// On the Friends List page the overlay tracks the height of Steam's offline banner (.ConnectionTrouble)
+/// so it shifts down together with the whole friends list while the banner is shown.
 /// </summary>
 internal static class OverlayScripts
 {
     public const string MainVariant = "main";
     public const string FriendsVariant = "friends";
-    public const int ScriptVersion = 4;
+    public const int ScriptVersion = 6;
 
     private const string SyncTemplate = """
-(()=>{const CFG={variant:__VARIANT__,port:__PORT__,token:__TOKEN__,visible:__VISIBLE__,phase:__PHASE__,html:__HTML__};try{
-if(!(window.__steamRelinkOverlay&&window.__steamRelinkOverlay.version===4&&document.getElementById('steamrelink-overlay-host'))){
-  try{const old=document.getElementById('steamrelink-overlay-host');if(old)old.remove();}catch(e){}
+(()=>{const CFG={variant:__VARIANT__,port:__PORT__,token:__TOKEN__,visible:__VISIBLE__,phase:__PHASE__,style:__STYLE__,html:__HTML__};try{
+if(!(window.__steamRelinkOverlay&&window.__steamRelinkOverlay.version===6&&document.getElementById('steamrelink-overlay-host'))){
+  try{const oldApi=window.__steamRelinkOverlay;if(oldApi&&typeof oldApi.destroy==='function')oldApi.destroy();const old=document.getElementById('steamrelink-overlay-host');if(old)old.remove();}catch(e){}
   try{delete window.__steamRelinkOverlay;}catch(e){}
   const host=document.createElement('div');host.id='steamrelink-overlay-host';
   const isFriends=CFG.variant==='friends';
+  const baseTop=isFriends?35:39;
   host.style.setProperty('position','fixed','important');
-  host.style.setProperty('top',isFriends?'35px':'39px','important');
+  host.style.setProperty('top',baseTop+'px','important');
   host.style.setProperty('right',isFriends?'14px':'8px','important');
   host.style.setProperty('z-index','2147483000','important');
   host.style.setProperty('pointer-events','auto','important');
@@ -42,25 +47,49 @@ if(!(window.__steamRelinkOverlay&&window.__steamRelinkOverlay.version===4&&docum
     button.dataset.phase='reconnecting';button.title='正在重新连接 Steam…（右键打开菜单）';
   });
   button.addEventListener('contextmenu',ev=>{ev.preventDefault();ev.stopPropagation();ping('/menu');});
-  const api={version:4,host,button,cfg:{variant:CFG.variant,port:CFG.port,token:CFG.token,visible:!!CFG.visible,phase:CFG.phase||'online'},isVisible(){return !!this.cfg.visible;},
-    update(next){Object.assign(this.cfg,next);const show=!!this.cfg.visible;host.style.setProperty('display',show?'block':'none','important');button.style.setProperty('display',show?'flex':'none','important');button.dataset.phase=this.cfg.phase||'online';const titles={online:'Steam 已连接 · 左键重连，右键打开菜单',disconnected:'Steam 已断开 · 左键重新连接，右键打开菜单',reconnecting:'正在重新连接 Steam…（右键打开菜单）'};button.title=titles[this.cfg.phase]||titles.online;if(label)label.textContent='回连';},
-    destroy(){try{host.remove();}catch(e){}try{delete window.__steamRelinkOverlay;}catch(e){}}
+  let layoutTimer=0,layoutInterval=0,layoutObserver=null,resizeHandler=null,lastTop=-1;
+  function calcFriendsShift(){
+    if(!isFriends)return 0;
+    let shift=0;
+    try{
+      const banner=document.querySelector('.ConnectionTrouble');
+      if(banner){const r=banner.getBoundingClientRect();if(r.height>0)shift=r.height;}
+      const main=document.querySelector('.chat_main');
+      const flex=main&&main.querySelector('.chat_main_flex');
+      if(main&&flex){const delta=flex.getBoundingClientRect().top-main.getBoundingClientRect().top;if(delta>shift&&delta<200)shift=delta;}
+    }catch(e){}
+    return shift>0.5?shift:0;
+  }
+  function applyLayout(){
+    const top=baseTop+(isFriends?calcFriendsShift():0);
+    if(Math.abs(top-lastTop)<0.01)return;
+    lastTop=top;
+    host.style.setProperty('top',top.toFixed(2)+'px','important');
+  }
+  function scheduleLayout(){
+    if(layoutTimer)return;
+    layoutTimer=setTimeout(()=>{layoutTimer=0;applyLayout();},40);
+  }
+  if(isFriends){
+    resizeHandler=()=>scheduleLayout();
+    window.addEventListener('resize',resizeHandler);
+    try{layoutObserver=new MutationObserver(scheduleLayout);layoutObserver.observe(document.documentElement,{childList:true,subtree:true});}catch(e){}
+    layoutInterval=setInterval(applyLayout,250);
+  }
+  applyLayout();
+  const api={version:6,host,button,cfg:{variant:CFG.variant,port:CFG.port,token:CFG.token,visible:!!CFG.visible,phase:CFG.phase||'online',style:CFG.style||'yagi'},isVisible(){return !!this.cfg.visible;},
+    update(next){Object.assign(this.cfg,next);const show=!!this.cfg.visible;host.style.setProperty('display',show?'block':'none','important');button.style.setProperty('display',show?'flex':'none','important');button.dataset.phase=this.cfg.phase||'online';button.dataset.icon=this.cfg.style||'yagi';applyLayout();const titles={online:'Steam 已连接 · 左键重连，右键打开菜单',disconnected:'Steam 已断开 · 左键重新连接，右键打开菜单',reconnecting:'正在重新连接 Steam…（右键打开菜单）'};button.title=titles[this.cfg.phase]||titles.online;if(label)label.textContent='回连';},
+    destroy(){try{if(layoutTimer)clearTimeout(layoutTimer);if(layoutInterval)clearInterval(layoutInterval);if(layoutObserver)layoutObserver.disconnect();if(resizeHandler)window.removeEventListener('resize',resizeHandler);host.remove();}catch(e){}try{delete window.__steamRelinkOverlay;}catch(e){}}
   };
   window.__steamRelinkOverlay=api;
   document.documentElement.appendChild(host);
 }
-const api=window.__steamRelinkOverlay;api.update(CFG);return JSON.stringify({ok:true,visible:api.isVisible(),version:api.version});
+const api=window.__steamRelinkOverlay;api.update(CFG);return JSON.stringify({ok:true,visible:api.isVisible(),version:api.version,style:api.cfg.style,top:api.host.style.top});
 }catch(e){return JSON.stringify({ok:false,error:String(e)})}})()
 """;
 
     private const string CleanupScript = """
 (()=>{try{if(window.__steamRelinkOverlay){try{window.__steamRelinkOverlay.destroy();}catch(e){}}const h=document.getElementById('steamrelink-overlay-host');if(h)h.remove();try{delete window.__steamRelinkOverlay;}catch(e){}return 'ok';}catch(e){return String(e)}})()
-""";
-
-    private const string IconSvg = """
-<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" aria-hidden="true">
-  <path d="M14.2 2.9 6.1 13.2h5.2L9.3 21.1 17.9 10.3h-5.5z"/>
-</svg>
 """;
 
     private const string OverlayCss = """
@@ -86,6 +115,10 @@ const api=window.__steamRelinkOverlay;api.update(CFG);return JSON.stringify({ok:
   button:active { transform: scale(.95); }
   button:focus-visible { outline: 2px solid #66c0f4; outline-offset: 1px; }
   svg { width: 16px; height: 16px; flex: 0 0 auto; color: #66c0f4; }
+  .ic { display: none; }
+  button[data-icon="yagi"] .ic-yagi,
+  button[data-icon="lightning"] .ic-lightning,
+  button[data-icon="refresh"] .ic-refresh { display: block; }
   button[data-phase="disconnected"] { border-color: rgba(245,166,35,.85); color: #ffe0a8; }
   button[data-phase="disconnected"] svg { color: #f5a623; }
   button[data-phase="reconnecting"] { border-color: rgba(245,166,35,.85); color: #ffe0a8; }
@@ -100,15 +133,16 @@ const api=window.__steamRelinkOverlay;api.update(CFG);return JSON.stringify({ok:
         if (variant == FriendsVariant)
         {
             return OverlayCss + "\n" +
-                   "<button type=\"button\" class=\"sr-btn compact\" aria-label=\"SteamRelink：左键重新连接 Steam，右键打开菜单\">" + IconSvg + "</button>";
+                   "<button type=\"button\" class=\"sr-btn compact\" aria-label=\"SteamRelink：左键重新连接 Steam，右键打开菜单\">" +
+                   OverlayIconFactory.AllSvgMarkup + "</button>";
         }
 
         return OverlayCss + "\n" +
                "<button type=\"button\" class=\"sr-btn\" aria-label=\"SteamRelink：左键重新连接 Steam，右键打开菜单\">" +
-               IconSvg + "<span class=\"sr-label\">回连</span></button>";
+               OverlayIconFactory.AllSvgMarkup + "<span class=\"sr-label\">回连</span></button>";
     }
 
-    public static string BuildSyncScript(string variant, int port, string token, bool visible, string phase)
+    public static string BuildSyncScript(string variant, int port, string token, bool visible, string phase, OverlayIconStyle iconStyle)
     {
         return SyncTemplate
             .Replace("__VARIANT__", JsonSerializer.Serialize(variant))
@@ -116,6 +150,7 @@ const api=window.__steamRelinkOverlay;api.update(CFG);return JSON.stringify({ok:
             .Replace("__TOKEN__", JsonSerializer.Serialize(token))
             .Replace("__VISIBLE__", visible ? "true" : "false")
             .Replace("__PHASE__", JsonSerializer.Serialize(phase))
+            .Replace("__STYLE__", JsonSerializer.Serialize(OverlayIconFactory.CssKey(iconStyle)))
             .Replace("__HTML__", JsonSerializer.Serialize(BuildHtml(variant)));
     }
 

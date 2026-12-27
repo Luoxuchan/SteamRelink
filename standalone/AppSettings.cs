@@ -18,6 +18,13 @@ internal enum TrayIconStyle
     Signal = 3,
 }
 
+internal enum OverlayIconStyle
+{
+    Yagi = 0,
+    Lightning = 1,
+    Refresh = 2,
+}
+
 internal sealed class AppSettings
 {
     public bool AutoReconnect { get; set; } = true;
@@ -35,6 +42,9 @@ internal sealed class AppSettings
     public bool HideTrayIcon { get; set; } = false;
 
     public TrayIconStyle TrayIconStyle { get; set; } = TrayIconStyle.Classic;
+
+    /// <summary>Icon style used by the in-Steam overlay buttons (both main window and Friends List).</summary>
+    public OverlayIconStyle OverlayIconStyle { get; set; } = OverlayIconStyle.Yagi;
 
     // Master switch + per-event switches
     public bool NotificationsEnabled { get; set; } = true;
@@ -71,6 +81,13 @@ internal sealed class AppSettings
         _ => "断联时显示",
     };
 
+    public static string OverlayModeShortText(OverlayDisplayMode mode) => mode switch
+    {
+        OverlayDisplayMode.Never => "永不",
+        OverlayDisplayMode.Always => "常驻",
+        _ => "断联",
+    };
+
     [JsonIgnore]
     public bool CanHideTray => OverlayAllowsHideTray(MainOverlayMode, FriendsOverlayMode);
 
@@ -92,6 +109,14 @@ internal sealed class AppSettings
         _ => "经典",
     };
 
+    [JsonIgnore]
+    public string OverlayIconStyleLabel => OverlayIconStyle switch
+    {
+        OverlayIconStyle.Lightning => "闪电",
+        OverlayIconStyle.Refresh => "刷新按钮",
+        _ => "八木天线",
+    };
+
     public static AppSettings Load()
     {
         try
@@ -111,6 +136,8 @@ internal sealed class AppSettings
                         loaded.FriendsOverlayMode = OverlayDisplayMode.Always;
                     if (!Enum.IsDefined(loaded.TrayIconStyle))
                         loaded.TrayIconStyle = TrayIconStyle.Classic;
+                    if (!Enum.IsDefined(loaded.OverlayIconStyle))
+                        loaded.OverlayIconStyle = OverlayIconStyle.Yagi;
                     if (loaded.HideTrayIcon && !OverlayAllowsHideTray(loaded.MainOverlayMode, loaded.FriendsOverlayMode))
                         loaded.HideTrayIcon = false;
                     return loaded;

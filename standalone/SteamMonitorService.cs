@@ -37,28 +37,28 @@ internal sealed class MonitorSnapshot
 
     public string StateText => State switch
     {
-        SteamLinkState.Connected => "Steam 已连接（在线）",
-        SteamLinkState.Disconnected => "Steam 已断连",
-        SteamLinkState.Reconnecting => "Steam 已断连 · 正在回连…",
-        SteamLinkState.DebugDisabled => "Steam 正在运行，但未启用回连端口",
+        SteamLinkState.Connected => "已连接",
+        SteamLinkState.Disconnected => "已断开",
+        SteamLinkState.Reconnecting => "重连中…",
+        SteamLinkState.DebugDisabled => "需重启 Steam",
         SteamLinkState.NotRunning => "Steam 未运行",
-        SteamLinkState.Waiting => "正在等待 Steam 界面就绪…",
-        _ => "正在检测 Steam 状态…",
+        SteamLinkState.Waiting => "等待就绪…",
+        _ => "检测中…",
     };
 
     public string AutoStatusText => AutoReconnectEnabled
-        ? $"已开启 · 断联后立即回连，失败每 {AppSettings.PeriodLabel(PeriodSeconds)}重试"
-        : "已关闭";
+        ? $"开 · {AppSettings.PeriodLabel(PeriodSeconds)}重试"
+        : "关";
 
     public string OverlayStatusText
     {
         get
         {
-            var mainLabel = AppSettings.OverlayModeText(MainOverlayMode);
-            var friendsLabel = AppSettings.OverlayModeText(FriendsOverlayMode);
+            var mainLabel = AppSettings.OverlayModeShortText(MainOverlayMode);
+            var friendsLabel = AppSettings.OverlayModeShortText(FriendsOverlayMode);
             if (!DebugReady)
-                return $"主界面 {mainLabel} · 好友界面 {friendsLabel}（等待 Steam 就绪）";
-            return $"主界面 {mainLabel} {(MainOverlayInjected ? "✓" : "—")} · 好友界面 {friendsLabel} {(FriendsOverlayInjected ? "✓" : "未打开")}";
+                return $"主 {mainLabel} · 友 {friendsLabel}";
+            return $"主 {mainLabel}{(MainOverlayInjected ? " ✓" : " —")} · 友 {friendsLabel}{(FriendsOverlayInjected ? " ✓" : " —")}";
         }
     }
 }
@@ -135,7 +135,7 @@ internal sealed class SteamMonitorService : IDisposable
 
     public void OnSettingsChanged()
     {
-        AppLog.Info($"设置已应用：自动回连={(_settings.AutoReconnect ? "开" : "关")}，周期={_settings.NormalizedPeriod()} 秒，悬浮窗={_settings.OverlayModeLabel}，隐藏托盘={(_settings.HideTrayIcon ? "开" : "关")}，托盘图标风格={_settings.TrayIconStyleLabel}，总通知={(_settings.NotificationsEnabled ? "开" : "关")}");
+        AppLog.Info($"设置已应用：自动回连={(_settings.AutoReconnect ? "开" : "关")}，周期={_settings.NormalizedPeriod()} 秒，悬浮窗={_settings.OverlayModeLabel}，悬浮窗风格={_settings.OverlayIconStyleLabel}，隐藏托盘={(_settings.HideTrayIcon ? "开" : "关")}，托盘图标风格={_settings.TrayIconStyleLabel}，总通知={(_settings.NotificationsEnabled ? "开" : "关")}");
     }
 
     public void TriggerManualReconnect(string source)
@@ -360,7 +360,7 @@ internal sealed class SteamMonitorService : IDisposable
                 _pendingAutoStart = null;
                 _autoFailCount++;
                 var period = _settings.NormalizedPeriod();
-                _lastReconnectText = $"{DateTime.Now:HH:mm:ss} 自动回连失败（第 {_autoFailCount} 次）";
+                _lastReconnectText = $"{DateTime.Now:HH:mm} 自动重连失败";
                 AppLog.Warn($"自动回连失败（第 {_autoFailCount} 次尝试），将在 {period} 秒后重试");
                 Notify(NotifyKind.AutoReconnectFailed, "自动重连失败", $"第 {_autoFailCount} 次自动重连后 Steam 仍未恢复连接，将在 {AppSettings.PeriodLabel(period)}后重试。", error: true);
                 _nextAutoStart = autoStarted + TimeSpan.FromSeconds(period);
@@ -371,7 +371,7 @@ internal sealed class SteamMonitorService : IDisposable
             if (_pendingManualStart is DateTime manualStarted && now - manualStarted >= AttemptTimeout)
             {
                 _pendingManualStart = null;
-                _lastReconnectText = $"{DateTime.Now:HH:mm:ss} 手动重连失败";
+                _lastReconnectText = $"{DateTime.Now:HH:mm} 手动重连失败";
                 AppLog.Warn("手动重连未在超时时间内恢复连接");
                 Notify(NotifyKind.ManualResult, "重连失败", "已尝试重新连接 Steam，但仍未恢复在线。请检查网络或代理后重试。", error: true);
                 if (_settings.AutoReconnect && _nextAutoStart is null)
@@ -422,10 +422,10 @@ internal sealed class SteamMonitorService : IDisposable
 
             try
             {
-                var mainScript = OverlayScripts.BuildSyncScript(OverlayScripts.MainVariant, _callback.Port, _callback.Token, mainVisible, phase);
+                var mainScript = OverlayScripts.BuildSyncScript(OverlayScripts.MainVariant, _callback.Port, _callback.Token, mainVisible, phase, _settings.OverlayIconStyle);
                 mainInjected = await CdpClient.SyncOverlayAsync(_port, OverlayScripts.MainVariant, mainScript, ct).ConfigureAwait(false);
 
-                var friendsScript = OverlayScripts.BuildSyncScript(OverlayScripts.FriendsVariant, _callback.Port, _callback.Token, friendsVisible, phase);
+                var friendsScript = OverlayScripts.BuildSyncScript(OverlayScripts.FriendsVariant, _callback.Port, _callback.Token, friendsVisible, phase, _settings.OverlayIconStyle);
                 friendsInjected = await CdpClient.SyncOverlayAsync(_port, OverlayScripts.FriendsVariant, friendsScript, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (_cts.IsCancellationRequested)
@@ -451,7 +451,7 @@ internal sealed class SteamMonitorService : IDisposable
                 SteamLinkState.NotRunning => "Steam 未运行，无法执行重连。",
                 _ => "Steam 尚未就绪，请稍候再试。",
             };
-            _lastReconnectText = $"{DateTime.Now:HH:mm:ss} 手动重连失败";
+            _lastReconnectText = $"{DateTime.Now:HH:mm} 手动重连失败";
             AppLog.Warn($"手动重连失败（{source}）：{message}");
             Notify(NotifyKind.ManualResult, "重连失败", message, error: true);
             return;
@@ -477,7 +477,7 @@ internal sealed class SteamMonitorService : IDisposable
             if (!result.Ok)
             {
                 var message = "Steam 未提供可用的重连接口" + (result.Errors.Count > 0 ? "：" + string.Join("；", result.Errors) : string.Empty);
-                _lastReconnectText = $"{DateTime.Now:HH:mm:ss} 手动重连失败";
+                _lastReconnectText = $"{DateTime.Now:HH:mm} 手动重连失败";
                 AppLog.Error($"手动重连失败：{message}");
                 Notify(NotifyKind.ManualResult, "重连失败", message, error: true);
                 return;
@@ -485,20 +485,20 @@ internal sealed class SteamMonitorService : IDisposable
 
             if (wasOnline)
             {
-                _lastReconnectText = $"{DateTime.Now:HH:mm:ss} 手动重连完成（Steam 在线）";
+                _lastReconnectText = $"{DateTime.Now:HH:mm} 手动重连完成（在线）";
                 AppLog.Info("手动重连完成：Steam 当前已在线，已发送重连请求（" + string.Join(" + ", parts) + "）");
                 Notify(NotifyKind.ManualResult, "重连完成", "Steam 当前已在线，已发送一次重连请求。");
             }
             else
             {
                 _pendingManualStart = now;
-                _lastReconnectText = $"{DateTime.Now:HH:mm:ss} 正在手动重连…";
+                _lastReconnectText = $"{DateTime.Now:HH:mm} 手动重连中…";
                 AppLog.Info("已发送手动重连请求，等待 Steam 恢复连接：" + string.Join(" + ", parts));
             }
         }
         catch (Exception ex)
         {
-            _lastReconnectText = $"{DateTime.Now:HH:mm:ss} 手动重连失败";
+            _lastReconnectText = $"{DateTime.Now:HH:mm} 手动重连失败";
             AppLog.Error($"手动重连失败：{ex.Message}");
             Notify(NotifyKind.ManualResult, "重连失败", "重连请求发送失败：" + ex.Message, error: true);
         }
@@ -543,7 +543,7 @@ internal sealed class SteamMonitorService : IDisposable
         _nextAutoStart = null;
         var attempts = _autoFailCount + 1;
         _autoFailCount = 0;
-        _lastReconnectText = $"{DateTime.Now:HH:mm:ss} 自动重连成功（第 {attempts} 次尝试）";
+        _lastReconnectText = $"{DateTime.Now:HH:mm} 自动重连成功";
         AppLog.Info($"自动回连成功（第 {attempts} 次尝试），Steam 已恢复在线");
         Notify(NotifyKind.AutoReconnectSuccess, "自动重连成功", "Steam 已恢复在线连接。");
     }
@@ -551,7 +551,7 @@ internal sealed class SteamMonitorService : IDisposable
     private void CompleteManualSuccess()
     {
         _pendingManualStart = null;
-        _lastReconnectText = $"{DateTime.Now:HH:mm:ss} 手动重连成功";
+        _lastReconnectText = $"{DateTime.Now:HH:mm} 手动重连成功";
         AppLog.Info("手动重连成功，Steam 已恢复在线");
         Notify(NotifyKind.ManualResult, "重连成功", "Steam 已恢复在线连接。");
     }
