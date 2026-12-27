@@ -9,7 +9,7 @@ internal sealed class SettingsForm : Form
     private const int FooterHeight = 56;
     private const int BannerSlotHeight = 80;
     private const int BodyTop = HeaderHeight;
-    private const int ContentHeight = 944;
+    private const int ContentHeight = 962;
     private const int WmMouseWheel = 0x020A;
     private const int WhMouseLl = 14;
     private const int WsExComposited = 0x02000000;
@@ -107,6 +107,7 @@ internal sealed class SettingsForm : Form
     private readonly Label _bannerSub = new();
     private readonly Button _bannerBtnEnable = new();
     private readonly Button _bannerBtnDismiss = new();
+    private bool _bannerDismissedInSession;
 
     public SettingsForm(AppSettings settings, Action onChanged)
     {
@@ -414,12 +415,15 @@ internal sealed class SettingsForm : Form
 
         AddBody(CreateSeparator(911));
 
-        // ---- Steam 启动集成 ----
-        AddBody(CreateSectionLabel("Steam 启动集成（可选）", 919));
-        _lblIntegration.AutoSize = true;
-        _lblIntegration.Location = new Point(22, Y(940));
+        // ---- Steam 启动集成（合并单行标题与状态，去掉“（可选）”重复语义）----
+        _lblIntegration.AutoSize = false;
+        _lblIntegration.AutoEllipsis = true;
+        _lblIntegration.TextAlign = ContentAlignment.MiddleLeft;
+        _lblIntegration.Location = new Point(22, Y(934));
+        _lblIntegration.Size = new Size(266, 26);
         _lblIntegration.ForeColor = TextDim;
-        _lblIntegration.Text = "Steam 启动项带参数：检测中…";
+        _lblIntegration.Font = new Font("Microsoft YaHei UI", 9f);
+        _lblIntegration.Text = "Steam 启动集成：检测中…";
         AddBody(_lblIntegration);
 
         StyleSmallButton(_btnIntegrationApply, "启用…", new Point(296, Y(934)), new Size(86, 26));
@@ -430,7 +434,8 @@ internal sealed class SettingsForm : Form
         _btnIntegrationRevert.Click += OnIntegrationRevertClick;
         AddBody(_btnIntegrationRevert);
 
-        AddHint("让 Steam 启动时带上 -cef-enable-debugging（修改启动项与快捷方式）", 964);
+        AddHint("让 Steam 启动时带上 -cef-enable-debugging（修改启动项与快捷方式）", 962);
+        AddHint("启动 SteamRelink 时无需重启 Steam", 981);
 
         // ---- fixed footer ----
         var footer = new Panel
@@ -840,7 +845,11 @@ internal sealed class SettingsForm : Form
     {
         if (IsDisposed)
             return;
+        // Every time the settings page is opened, show the yellow banner again if integration is not enabled
+        // (independent of the persistent "不再提醒" flag, which suppresses the startup toast notification).
+        _bannerDismissedInSession = false;
         RefreshFromSystem();
+        RefreshIntegrationBanner(reposition: true);
         _scrollTimer.Stop();
         _scrollFraction = 0;
         _scrollTarget = 0;
@@ -1066,17 +1075,17 @@ internal sealed class SettingsForm : Form
             var status = StartupIntegration.GetStatus();
             if (status.FullyConfigured)
             {
-                _lblIntegration.Text = "Steam 启动项带参数：已启用";
+                _lblIntegration.Text = "Steam 启动集成：已启用";
                 _lblIntegration.ForeColor = Green;
             }
             else if (status.AnyConfigured)
             {
-                _lblIntegration.Text = $"Steam 启动项带参数：部分启用（{status.Summary}）";
+                _lblIntegration.Text = $"Steam 启动集成：部分启用（{status.Summary}）";
                 _lblIntegration.ForeColor = Amber;
             }
             else
             {
-                _lblIntegration.Text = "Steam 启动项带参数：未启用";
+                _lblIntegration.Text = "Steam 启动集成：未启用";
                 _lblIntegration.ForeColor = TextDim;
             }
             _btnIntegrationApply.Enabled = !status.FullyConfigured;
@@ -1084,7 +1093,7 @@ internal sealed class SettingsForm : Form
         }
         catch (Exception ex)
         {
-            _lblIntegration.Text = "Steam 启动项带参数：检测失败";
+            _lblIntegration.Text = "Steam 启动集成：检测失败";
             _lblIntegration.ForeColor = Amber;
             AppLog.Warn("检测 Steam 启动集成失败：" + ex.Message);
         }
@@ -1104,6 +1113,7 @@ internal sealed class SettingsForm : Form
         MessageBox.Show(this, string.Join("\n", report.Lines), report.Ok ? "已启用 Steam 启动集成" : "部分修改未完成",
             MessageBoxButtons.OK, report.Ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         RefreshIntegrationStatus();
+        RefreshIntegrationBanner(reposition: true);
     }
 
     private void OnIntegrationRevertClick(object? sender, EventArgs e)
@@ -1115,6 +1125,10 @@ internal sealed class SettingsForm : Form
         if (MessageBox.Show(this, text, "撤销 Steam 启动集成", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             return;
         var report = StartupIntegration.Revert();
+        // Explicitly reverting integration brings back both the yellow banner and startup reminder toast.
+        _bannerDismissedInSession = false;
+        _settings.DismissIntegrationBanner = false;
+        try { _settings.Save(); } catch { }
         foreach (var line in report.Lines)
             AppLog.Info("启动集成：" + line);
         MessageBox.Show(this, report.Ok ? "已撤销 Steam 启动集成。" : "部分项目未能还原：\n" + string.Join("\n", report.Lines),
@@ -1127,7 +1141,7 @@ internal sealed class SettingsForm : Form
 
     private bool ShouldShowIntegrationBanner()
     {
-        if (_settings.DismissIntegrationBanner)
+        if (_bannerDismissedInSession)
             return false;
         try
         {
@@ -1147,9 +1161,6 @@ internal sealed class SettingsForm : Form
 
     private void SetIntegrationBannerVisible(bool show, bool reposition = true)
     {
-        if (_settings.DismissIntegrationBanner)
-            show = false;
-
         _integrationBannerHost.Visible = show;
 
         int top = HeaderHeight + (show ? BannerSlotHeight : 0);
@@ -1221,9 +1232,10 @@ internal sealed class SettingsForm : Form
 
     private void OnBannerDismissClick(object? sender, EventArgs e)
     {
-        _settings.DismissIntegrationBanner = true;
+        _bannerDismissedInSession = true;
+        _settings.DismissIntegrationBanner = true; // suppresses startup integration reminder toast
         _settings.Save();
-        AppLog.Info("用户选择不再显示 Steam 启动集成横幅");
+        AppLog.Info("用户点击启动集成横幅“不再提醒”：本次隐藏黄色横幅并关闭启动提醒通知（下次打开设置若仍未启用仍会显示横幅）");
         SetIntegrationBannerVisible(false, reposition: true);
         try { _onChanged?.Invoke(); } catch (Exception ex) { AppLog.Warn("设置变更回调异常：" + ex.Message); }
     }

@@ -418,6 +418,33 @@ internal sealed class TrayAppContext : ApplicationContext
         }
 
         _service.RaiseStartupNotification();
+        ShowStartupIntegrationHintIfNeeded();
+    }
+
+    private void ShowStartupIntegrationHintIfNeeded()
+    {
+        try
+        {
+            if (_exited || _settings.DismissIntegrationBanner || !_settings.NotificationsEnabled)
+                return;
+            if (StartupIntegration.GetStatus().FullyConfigured)
+                return;
+
+            // Yellow theme (instead of blue) + click directly opens the settings page.
+            var yellow = Color.FromArgb(248, 205, 45);
+            ToastNotifier.Show(
+                "Steam 启动集成未启用",
+                "点击此处打开设置页启用，下次启动 SteamRelink 无需重启 Steam",
+                _settings.TrayIconStyle,
+                yellow,
+                onClick: () => Post(ShowSettingsWindow),
+                iconAccent: yellow);
+            AppLog.Info("启动集成未启用：已弹出黄色启动提醒通知（点击卡片打开设置页）");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("启动集成提醒检查失败：" + ex.Message);
+        }
     }
 
     private async Task PromptRestartSteamAsync()

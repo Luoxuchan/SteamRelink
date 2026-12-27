@@ -24,11 +24,11 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 - **纯托盘运行**：取消主窗口，仅保留托盘图标与右键菜单；左键双击托盘图标或再次运行 exe 可打开设置窗口。可在设置中隐藏托盘图标（主界面或好友界面至少一个悬浮窗为「常驻显示」时允许开启）。
 - **紧凑设置窗口**：内容区引入滚动条，默认客户区高度 600 逻辑像素（100% 缩放下 600px，150% 缩放下 900px 物理像素），页头和底栏固定；支持鼠标滚轮（整格输入会平滑缓动滚动）以及右侧细滚动条的拖动/点击；窗口带 `WS_EX_COMPOSITED` 合成，快速拖动不拉丝；滚轮仅在指针位于本窗口可见区域时响应，不会穿透遮挡它的前台窗口。
 - **圆形多风格图标**：4 种圆形 Steam 风格图标可选，颜色表示连接状态；默认「经典」为抽象的白色八木天线（突出“连接”含义），同时作为 exe、窗口、标题栏和设置页的整个程序默认图标。
-- **构建版本号**：托盘/悬浮窗右键菜单、设置窗口标题栏与页脚显示构建版本；首次发布为 **1001**，当前为 **1009**，以后每次发布构建 +1。
+- **构建版本号**：托盘/悬浮窗右键菜单、设置窗口标题栏与页脚显示构建版本；首次发布为 **1001**，当前为 **1010**，以后每次发布构建 +1。
 - **默认管理员运行 + 低权限 Steam 启动隔离**：`app.manifest` 声明 `requireAdministrator`（避免修改快捷方式/启动项权限不足，并保证高权限托盘消息与计划任务自启正常）。程序自身提权运行，但启动/重启 Steam 时会先在工作目录外的 `%TEMP%\SteamRelink-launch` 生成带 `-cef-enable-debugging` 的临时快捷方式并交由 `explorer.exe` 代为打开，使 Steam 始终以普通（非管理员）权限运行，避免游戏或系统交互权限异常。
-- **启动集成顶部横幅**：当 Steam 启动集成未启用且用户未选择“不再提醒”时，设置窗口顶部固定展示黄色边框、半透明黄色底色横幅（“启用 Steam 启动集成服务”/“下次启动 SteamRelink 时无需重启 Steam”）：右侧 `[启用]` 无二次确认直接修改并立即隐藏横幅，`[不再提醒]` 持久保存 `DismissIntegrationBanner=true` 永不再显示；横幅显示时窗口客户区仍固定为 600 逻辑像素（滚动视口相应缩短）。
+- **启动集成顶部横幅与启动黄色通知（1010 调整规则）**：当 Steam 启动集成未启用时，**每次打开设置窗口**顶部都会固定展示黄色边框、半透明黄色底色横幅（“启用 Steam 启动集成服务”/“下次启动 SteamRelink 时无需重启 Steam”）：右侧 `[启用]` 无二次确认直接修改并立即隐藏横幅；`[不再提醒]` 隐藏本次会话的横幅并将 `DismissIntegrationBanner=true` 持久保存（仅关闭“启动黄色提醒通知”，**不会阻止下次打开设置页时再次显示横幅**）；点击底部 `撤销` 撤销启动集成后，会同时重置会话隐藏标记与 `DismissIntegrationBanner=false`，横幅立即重新出现并恢复启动黄色通知。程序启动时若启动集成未启用、`DismissIntegrationBanner=false` 且总通知开启，还会弹出一张**黄色主题**（非蓝色）的自绘通知卡片提示“Steam 启动集成未启用”，**点击卡片直接跳转打开设置页**；横幅显示时窗口客户区仍固定为 600 逻辑像素（滚动视口相应缩短）。
 - **启动前明确确认**：启动时若检测到 Steam 未运行或未带 `-cef-enable-debugging` 参数，会先弹窗说明；默认按钮为“否”，只有明确点击“是”才会启动或重启 Steam。
-- **自绘卡片通知**：不再依赖 Windows 系统托盘气泡（系统气泡会缓存早期 EXE 图标，且在隐藏托盘图标后无法显示），改为自绘置顶圆角卡片（`WS_EX_NOACTIVATE` 不抢焦点、点击或右上角 × 关闭、悬停暂停自动关闭、5.2 秒自动消失、多条向上堆叠），左侧状态色条，图标实时按当前选中的 `TrayIconStyle` 用 `IconFactory` 绘制（默认即八木天线）；关闭对应通知子开关时不弹，隐藏托盘图标后依然正常通知。
+- **自绘卡片通知（1010 加入渐入渐出动画）**：不再依赖 Windows 系统托盘气泡（系统气泡会缓存早期 EXE 图标，且在隐藏托盘图标后无法显示），改为自绘置顶圆角卡片（`WS_EX_NOACTIVATE` 不抢焦点、点击或右上角 × 关闭、悬停暂停自动关闭、5.2 秒停留后自动关闭、多条向上堆叠并平滑换位）。窗口零子控件，图标、标题、正文与 × 全部在 `OnPaint` 绘制，通过 `WS_EX_LAYERED` + `SetLayeredWindowAttributes(LWA_ALPHA)` 由 15 ms 动画定时器驱动平滑**渐入（约 260 ms smoothstep）与渐出（约 360 ms）**，多条堆叠位置变化采用插值平滑过渡；左侧状态色条，图标实时按当前选中的 `TrayIconStyle` 用 `IconFactory` 绘制（默认即八木天线），支持主题色标题/边框/图标强调色与点击回调（用于启动黄色通知跳转设置页）；关闭对应通知子开关时不弹，隐藏托盘图标后依然正常通知。
 
 ## 悬浮窗位置与显示模式
 
@@ -96,7 +96,7 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 
 <img src="docs/app-icon.png" width="96" alt="SteamRelink 默认八木天线图标">
 
-右键菜单每次打开都会刷新显示，并已精简为紧凑的短文案：`● 已连接`、`自动回连：开 · 30 秒重试`、`悬浮窗：主 断联 ✓ · 友 常驻 ✓`、`上次：…`、`立即重连`、按需出现的 `重启 Steam…` / `启动 Steam…`、`设置…`、`运行日志`、`构建版本 1009`、`退出`（下图为构建 1006 的悬浮窗右键菜单截图，布局与文案与 1009 相同，仅版本号显示为 1006；当前构建 1009 的菜单显示 `构建版本 1009`）：
+右键菜单每次打开都会刷新显示，并已精简为紧凑的短文案：`● 已连接`、`自动回连：开 · 30 秒重试`、`悬浮窗：主 断联 ✓ · 友 常驻 ✓`、`上次：…`、`立即重连`、按需出现的 `重启 Steam…` / `启动 Steam…`、`设置…`、`运行日志`、`构建版本 1010`、`退出`（下图为历史构建的悬浮窗右键菜单截图，布局与文案相同，仅版本号不同；当前构建 1010 的菜单显示 `构建版本 1010`）：
 
 ![右键菜单](docs/tray-menu.png)
 
@@ -124,9 +124,13 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 | 通知 | 自动重连成功通知 | 开 | 自动回连后恢复在线时提示 |
 | 通知 | 自动重连失败尝试通知 | 关 | 某次自动回连尝试超时失败时提示（之后会按周期继续重试） |
 | 通知 | 手动重连结果通知 | 开 | 通过悬浮窗或托盘菜单手动重连成功/失败时提示 |
-| Steam 启动集成（可选） | 启动项带调试参数 | 未启用 | 仅修改 Steam 的 Run 启动项与 Steam 快捷方式，不会自动写入；点击“启用…”/“撤销”并确认后才会修改系统 |
+| Steam 启动集成 | 状态行（1010 单行合并） | 未启用 | 原“Steam 启动集成”小标题与下方“启动项带参数”状态行合并为一行显示（如 `Steam 启动集成：未启用`），删除“（可选）”字样；下方两行提示为“让 Steam 启动时带上 -cef-enable-debugging（修改启动项与快捷方式）”与新增行“启动 SteamRelink 时无需重启 Steam”；右侧 `启用…` / `撤销` 均带确认，未启用时撤销按钮禁用 |
 
-当「Steam 启动集成」未启用且未点击过“不再提醒”时，设置窗口顶部会显示黄色提示横幅（标题“启用 Steam 启动集成服务”、副标题“下次启动 SteamRelink 时无需重启 Steam”、右侧 `[启用]` `[不再提醒]`）；[启用] 无二次确认直接调用启动集成修改，成功后横幅消失；底部原有「Steam 启动集成（可选）」区域仍保留带确认的启用/撤销入口。
+1010 横幅与提醒规则：
+- 只要启动集成未启用，**每次打开设置页**都会显示黄色提示横幅（标题“启用 Steam 启动集成服务”、副标题“下次启动 SteamRelink 时无需重启 Steam”、右侧 `[启用]` `[不再提醒]`），不受此前是否点过“不再提醒”影响。
+- `[不再提醒]`：仅本次会话隐藏该横幅，并持久保存 `DismissIntegrationBanner=true`（同时关闭启动时黄色提醒通知）；下次打开设置页时黄色横幅仍会显示。
+- 底部 `撤销`：撤销成功后立即把会话隐藏标记与 `DismissIntegrationBanner` 都重置为 false，黄色横幅立即重现（也重新启用启动黄色通知）。
+- 启动黄色通知：程序启动时若启动集成未启用、`DismissIntegrationBanner=false` 且总通知开启，弹一张黄色主题卡片（黄色左条、图标强调色与标题色），点击正文直接打开设置页并显示黄色横幅；点过 `[不再提醒]` 后不再出现。
 
 > “开机启动”只控制 SteamRelink 自身是否随 Windows 启动；“Steam 启动集成”是另一项可选设置，让 Steam 自身启动时带上 `-cef-enable-debugging`。两者互不绑定。
 
@@ -197,7 +201,7 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 
 ## 构建版本规则
 
-- 当前构建版本：**1009**（定义在 `standalone\BuildInfo.cs` 的 `BuildInfo.BuildNumber`，并同步到 `SteamRelink.csproj` 的 `Version=1.0.1009` / `FileVersion=1.0.1009.0` / `AssemblyVersion=1.0.1009.0`）。
+- 当前构建版本：**1010**（定义在 `standalone\BuildInfo.cs` 的 `BuildInfo.BuildNumber`，并同步到 `SteamRelink.csproj` 的 `Version=1.0.1010` / `FileVersion=1.0.1010.0` / `AssemblyVersion=1.0.1010.0`）。
 - 以后每次发布新构建，都将 `BuildInfo.BuildNumber` 与 csproj 的版本字段同步 +1（使用根目录 `build-release.ps1` 可自动完成）；设置窗口标题栏、页脚，以及托盘/悬浮窗右键菜单都会自动读取并显示新版本号。
 - 构建记录：
   - **1001**：首个正式构建（设置滚动条、四种悬浮窗模式、悬浮窗右键菜单、隐藏托盘图标联动、无外发光闪电图标、多图标风格、经典八木天线默认图标）。
@@ -207,6 +211,7 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
   - **1005**：首次以 MIT 许可在 GitHub 公开的开源发布构建——新增根目录 `LICENSE`（`Copyright (c) 2026 Luoxuchan`）与 `THIRD-PARTY-NOTICES.txt`（打包的 .NET 10.0.3 运行时与 Windows 桌面运行时 MIT 许可及第三方声明），并作为嵌入资源写入 EXE；更新 csproj 版权/作者/仓库地址元数据；`.gitignore` 排除 `dist/`；早期未采用的 `millennium-plugin/` 原型移出仓库；README 增补许可、第三方声明与 Valve 非官方声明。EXE 为 **35,962,211 B（34.30 MiB）**，仅比 1004 增加 14,680 B（嵌入声明压缩后），功能与界面不变。
   - **1006**：设置窗口引入 `WS_EX_COMPOSITED` 修复快速拖动拉丝；低层鼠标滚轮钩子在失焦下可滚动，且通过 `WindowFromPoint` 判断指针处顶层窗口，避免滚轮穿透前台窗口；滚轮改为约 55 ms 时间常数的平滑缓动；新增悬浮窗图标风格三选（八木天线默认 / 闪电 / 刷新按钮，设置页卡片即时切换）；精简托盘与悬浮窗共用右键菜单文案；好友列表离线横幅（`.ConnectionTrouble`）出现时悬浮窗同步下移 32 CSS px。EXE 为 **35,968,090 B（34.30 MiB）**。
   - **1007**：引入“关闭系统代理后 Steam 仍缓存旧代理导致下载无互联网连接”的免重启修复（`ProxyRepairService.cs`）——临时 `ProxyServer=http=:0;https=:0` 探测值 + `ProxyEnable=1` + `test_os_suspend`/`test_resume` + `Network.ForceRefresh()`，后台保持探测窗口等待内容下载器重试，支持外部改动保护、退出清理与启动崩溃恢复（中间构建，由 1008 取代）。
+  - **1010**：① 黄色提醒横幅规则细化——只要启动集成未启用，每次打开设置页都会显示顶部黄色横幅（不受 `DismissIntegrationBanner` 持久标记抑制，移除 `SetIntegrationBannerVisible` 内残留旧守卫）；`[不再提醒]` 改为仅本次会话隐藏横幅并持久关闭启动黄色提醒通知；底部 `撤销` 成功后同时重置两项标记使横幅立即重现。② 自绘通知卡片加入渐入（约 260 ms smoothstep）/渐出（约 360 ms）整体透明度动画与堆叠位置平滑移动，卡片改为零子控件纯绘制 + `SetLayeredWindowAttributes` 控透明度。③ 启动集成未启用且未点过「不再提醒」（且总通知开启）时，程序启动弹一张黄色主题（非蓝色）通知卡片，点击直接跳转打开设置页。④ 设置页底部删除 `Steam 启动集成（可选）` 小标题与“（可选）”字样，小标题与“启动项带参数”状态合并为一行 `Steam 启动集成：…`，并新增一行说明“启动 SteamRelink 时无需重启 Steam”。EXE 为 **35,987,279 B（34.32 MiB）**，SHA-256 `1164C6C6C8B7D40DDED3CB0A791BC6FBFF868E8673C10FA00C95DA5715BC3DC7`。
   - **1009**：① 代理缓存修复重做——去除 `test_os_suspend`/`test_resume`（避免主动断开 CM）与后台最长 36 秒假代理驻留，改为限时约 2.4 秒非挂起双次 `Network.ForceRefresh()` 并在 `finally` 立即恢复注册表；新增系统代理开启→关闭跳变即时自动回连、原生重连冷却与 Connect Tokens 保护（解析 `connection_log.txt` 冷却剩余秒数避免重复触发 `Reconnect()`）与好友 `m_CMInterface.Connect()` 补调。② 通知改为自绘置顶圆角卡片（`ToastNotifier.cs`），图标按当前选中的 `TrayIconStyle` 实时绘制（默认八木天线），隐藏托盘图标时同样弹出。③ 默认 `requireAdministrator` 管理员运行，Steam 启动改为经 `explorer.exe` 代开 `%TEMP%\SteamRelink-launch` 临时快捷方式以保持普通权限；开机启动迁移为 `ONLOGON` `Highest` 计划任务并自动迁移旧 HKCU Run 项；设置页顶部新增黄框半透明黄底「启用 Steam 启动集成服务」横幅（`[启用]` 无二次确认直接生效并隐藏、`[不再提醒]` 持久保存）。EXE 为 **35,985,830 B（34.32 MiB）**，SHA-256 `8804946D06DBADA3E3DF3D37C0ED2C5AD2FF860553D3514528A5FD3311BABE79`。
   - **1008**：完善旧代理迹象判定——改为“最近 4 分钟内最后一条内容连接日志仍为代理连接”才保持后台探测窗口，并识别下载调度器约 30 秒退避与约 2 分钟自动重试间隔，避免等待较久漏判或直连成功后误判；其余修复流程与 1007 相同。EXE 为 **35,978,647 B（34.31 MiB）**，SHA-256 `3C5284A2AF142E003E35CDA97480B9E82328786B2DBA72CFA8AAE05D254082A8`。
 
@@ -296,13 +301,13 @@ build-release.ps1           # 一键发布：构建号自动递增 + 清理增�
 tools/Optimize-SingleFile.ps1 # 剥离 minidump DAC 资源并重排单文件包体绝对偏移（带自检）
 standalone/
   Directory.Build.targets   # 仅在自包含单文件发布时剔除 27 个未使用框架 DLL（不影响 dotnet build / 调试）
-  SteamRelink.csproj        # net10.0-windows WinExe，PerMonitorV2，应用图标，版本 1.0.1009，嵌入 LICENSE / THIRD-PARTY-NOTICES
-  BuildInfo.cs              # 构建版本号（1009，后续发布 +1）
+  SteamRelink.csproj        # net10.0-windows WinExe，PerMonitorV2，应用图标，版本 1.0.1010，嵌入 LICENSE / THIRD-PARTY-NOTICES
+  BuildInfo.cs              # 构建版本号（1010，后续发布 +1）
   Program.cs                # 入口：单实例、托盘上下文、CLI 模式（--reconnect 含代理缓存修复）
-  TrayAppContext.cs         # 托盘图标颜色/风格/提示、动态右键菜单、启动确认流程、退出清理（含代理修复收尾）
+  TrayAppContext.cs         # 托盘图标颜色/风格/提示、动态右键菜单、启动确认流程、启动集成未启用黄色提醒通知（点击跳设置）、退出清理
   SteamMonitorService.cs    # 单一监测循环：断联状态机、自动/手动回连、通知分发、悬浮窗同步、代理缓存修复调度
   ProxyRepairService.cs     # 关闭系统代理后的 Steam 直连代理缓存修复（限时约 2.4 秒非挂起刷新、finally 立即恢复、探测值崩溃恢复与外部改动保护）
-  SettingsForm.cs           # 简约暗色设置窗口（顶部启动集成横幅 + 固定页头页脚 + 可滚动内容区 + 悬浮窗两列设置 + 图标风格卡片 + 平滑滚轮/防穿透钩子 + 手动 DPI 布局）
+  SettingsForm.cs           # 简约暗色设置窗口（顶部启动集成横幅每次打开显示、会话内可关/撤销重置、固定页头页脚、可滚动内容区、底部集成单行合并 + 提示行、平滑滚轮/防穿透钩子、手动 DPI 布局）
   ScrollBarControl.cs       # 设置窗口用的细窄自定义垂直滚动条
   ToggleSwitch.cs           # 设置窗口用的开关控件
   IconStyleOption.cs        # 设置窗口用的托盘图标风格预览选择卡片
@@ -315,7 +320,7 @@ standalone/
   SteamDiscovery.cs         # 注册表定位 steam.exe、进程检测与运行时长
   StartupIntegration.cs     # 可选 Steam 启动集成（启用/撤销/预览/状态）
   AutoStartManager.cs       # SteamRelink 自身开机启动（计划任务 ONLOGON Highest 优先 + Run 回退 + 旧 Run 自动迁移）
-  ToastNotifier.cs          # 自绘置顶非激活通知卡片（按当前 TrayIconStyle 绘制图标，多条向上堆叠，不依赖系统气泡缓存）
+  ToastNotifier.cs          # 自绘置顶非激活通知卡片（渐入/渐出动画、按 TrayIconStyle 绘制图标、支持黄色主题与点击跳转回调，多条向上堆叠平滑换位）
   AppSettings.cs            # 设置模型与 settings.json 读写（主界面/好友界面独立悬浮窗模式、旧版 OverlayMode 迁移、隐藏托盘、图标风格等）
   AppLog.cs                 # %LOCALAPPDATA%\SteamRelink\SteamRelink.log 轮转日志
   IconFactory.cs            # 运行时绘制 4 种圆形图标风格 × 状态色（默认经典=八木天线）与设置窗口图标
@@ -335,6 +340,17 @@ g_FriendsUIApp.Reconnect(); // Promise，catch 忽略
 // 若 g_FriendsUIApp.m_DesktopApp.WebLogonManager.ReconnectNow() 存在也会调用
 ```
 ## 已验证记录
+
+### 构建 1010（横幅显示规则、通知渐入渐出、黄色启动提醒与底部合并，2026-12-28，本机 Windows 150% DPI）
+
+- 构建产物：`dist\SteamRelink.exe` 为 **35,987,279 B（34.32 MiB）**，`FileVersion=1.0.1010.0`，`BuildNumber=1010`，SHA-256 `1164C6C6C8B7D40DDED3CB0A791BC6FBFF868E8673C10FA00C95DA5715BC3DC7`；客户区物理尺寸实测 `750×900`（=100% 缩放 500×600 逻辑像素 @150% DPI 下高度 900px）。
+- 设置页横幅全流程 E2E（提权 WinForms 测试器真实实例化 `SettingsForm` 与点击按钮）：初始未启用横幅显示 `True` → 真实点击 `[不再提醒]` 后横幅隐藏 `False` 且 `DismissIntegrationBanner=True` → 关闭并重新打开设置页后 `ShouldShowIntegrationBanner=True` 且横幅重新显示 → 外部启用集成后真实点击底部 `[撤销]`（294 ms 完成，无二次弹窗阻塞），确认 `AnyConfigured=False`（已完整撤销）、顶部横幅 `bannerVisible=True` 且 `DismissIntegrationBanner=False`（已自动重置恢复）。
+- 底部布局实测：合并后标签文本为 `'Steam 启动集成：未启用'`，不含 `（可选）`，不含旧的重复“启动项带参数”状态文案；下方提示区含新增行 `启动 SteamRelink 时无需重启 Steam`；已查看底部与顶部横幅同屏实拍截图，布局无重叠。
+- 自绘通知动画与黄色主题：独立反射驱动 `ToastForm` 验证渐入阶段 `LWA_ALPHA` 透明度从 0 逐步上升，停留后进入渐出并自动 `Close()`，点击回调可正常触发；黄色卡片实拍为深底色 + 黄色左条 + 黄色强调圆环八木图标 + 暖黄标题 + 两行正文，清晰无裁切。
+- 正式 EXE 启动黄色通知与点击跳转（真实进程 `dist\SteamRelink.exe --tray` 提权运行，测试时临时关闭普通 `NotifyOnStartup` 隔离观察，测后恢复原配置）：
+  - Case A（集成未启用 + `DismissIntegrationBanner=false`）：启动后日志记录 `启动集成未启用：已弹出黄色启动提醒通知`，屏幕找到黄色通知窗口并截图；用真实物理光标移动并点击通知正文（点击前 `WindowFromPoint` 校验命中本进程 PID），设置窗口 `SteamRelink 设置 · 构建版本 1010` 随即打开，客户区 `750×900` 且顶部黄色横幅同时显示，已保存实拍截图。
+  - Case B（集成未启用 + `DismissIntegrationBanner=true`）：启动后日志中黄色通知记录为 `False`，且本进程不存在任何通知窗口（关闭 `NotifyOnStartup` 条件下 `toastWindowFound=False`），确认点过「不再提醒」后启动黄色通知不再出现。
+- 现场恢复：测试结束后已恢复用户原始 `settings.json`（含用户自选的 `OverlayIconStyle=Refresh`、`TrayIconStyle=Classic`、`DismissIntegrationBanner=true` 等）；按用户本人 00:54 的操作意愿保持 Steam 启动集成为**已撤销/未启用**状态（`HKCU Run\Steam` 为原 `-silent`、公共与开始菜单 Steam 快捷方式参数为空），未擅自重新启用。
 
 ### 构建 1009（代理恢复提速、自绘通知图标、管理员运行与启动集成横幅，2026-12-28，本机 Windows 150% DPI）
 
