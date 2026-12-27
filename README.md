@@ -374,6 +374,7 @@ g_FriendsUIApp.Reconnect(); // Promise，catch 忽略
 - 真实网络与真实 EXE 验证：
   - 正式 EXE 运行 `dist\SteamRelink.exe --check-update`（1011 未发布时）退出码 0，真实请求 GitHub API 返回 `ok=True state=UpToDate currentBuild=1011 latestTag=v1.0.1010 latestBuild=1010`。
   - 真实下载链路：直接对 GitHub Release `v1.0.1010` 的 `SteamRelink.exe` 跑完整 `DownloadAndApplyAsync` 下载与校验流程，仅耗时约 **5.6 秒**，落盘大小 `35,987,279 B` 且 SHA-256 与发布哈希完全一致（测试中通过钩子拦截了文件替换与进程退出步骤）。
+  - **真实进程端到端一键升级实测（BuildNumber=1010 测试副本 → 已发布 GitHub Release `v1.0.1011` 正式资产）**：在临时目录运行带更新代码、`BuildNumber=1010` 的副本并启动后台自动检查，日志约 6 秒内出现 `检查更新：发现新版本 v1.0.1011（当前构建 1010）`；唤出设置窗口后确认 `[一键更新]`、`[不再提醒此版本]` 两个原生按钮均存在且横幅正确显示。用真实物理光标点击 `[一键更新]`（点击前 `WindowFromPoint` 校验命中该 1010 进程 PID）后：进程成功下载 Release 1011 EXE 并通过大小与 SHA-256 校验（日志 `更新包下载并校验完成`），随后启动 `--apply-update` 替换进程（独立 PID 151392），旧进程退出后目标 EXE 被原子替换为 `FileVersion=1.0.1011.0`、大小 `35,997,132 B` 的正式 1011 文件，并自动以 `--tray` 拉起新进程（模块版本确认为 `1.0.1011.0`），运行 6 秒后仍稳定在线。测试结束后已恢复原 `settings.json`、终止临时目录实例并启动 `dist\SteamRelink.exe` 正式 1011 托盘。
 
 ### 构建 1009（代理恢复提速、自绘通知图标、管理员运行与启动集成横幅，2026-12-28，本机 Windows 150% DPI）
 
