@@ -73,9 +73,11 @@ internal static class ProxyRepairService
     private const string DummyProxyServer = "http=:0;https=:0";
     private const string MarkerFileName = "proxy-repair-recovery.json";
 
-    // Steam's download scheduler backs off for up to 30 seconds after "No connection".
+    // Steam's download scheduler backs off for up to 30 seconds after "No connection", and the
+    // auto-update scheduler may only retry every ~2 minutes when left alone; keep the evidence and
+    // retry windows comfortably wider than those intervals.
     private static readonly TimeSpan ContentRetryWindow = TimeSpan.FromSeconds(36);
-    private static readonly TimeSpan StaleEvidenceWindow = TimeSpan.FromSeconds(90);
+    private static readonly TimeSpan StaleEvidenceWindow = TimeSpan.FromMinutes(4);
 
     private static readonly Regex ContentLogLineRegex = new(
         @"^\[(?<time>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s+HTTP[^\s]*\s+\([^)]*\)\s+-\s+\S+\s+\((?<target>[^/]+?)\s*/\s*(?<proxy>[^,]+?),\s*host:",
@@ -745,7 +747,8 @@ internal static class ProxyRepairService
             }
 
             var now = DateTime.Now;
-            var sawStale = false;
+            DateTime? lastWhen = null;
+            var lastWasStale = false;
             foreach (var rawLine in text.Split('\n'))
             {
                 var line = rawLine.Trim();
@@ -754,19 +757,24 @@ internal static class ProxyRepairService
                     continue;
                 if (!DateTime.TryParseExact(match.Groups["time"].Value, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var when))
                     continue;
-                if (now - when > window || when - now > TimeSpan.FromMinutes(2))
+                if (when - now > TimeSpan.FromMinutes(2))
                     continue;
 
                 var target = match.Groups["target"].Value.Trim();
                 var proxy = match.Groups["proxy"].Value.Trim();
-                if (!string.IsNullOrEmpty(proxy) && !string.IsNullOrEmpty(target)
-                    && !string.Equals(target, proxy, StringComparison.OrdinalIgnoreCase))
-                {
-                    sawStale = true;
-                    break;
-                }
+                lastWhen = when;
+                lastWasStale = !string.IsNullOrEmpty(proxy) && !string.IsNullOrEmpty(target)
+                    && !string.Equals(target, proxy, StringComparison.OrdinalIgnoreCase);
             }
-            return sawStale;
+
+            // Judge by the most recent connection record in the log: if a direct record already
+            // followed old proxy-failure records (e.g. a previous repair or download succeeded),
+            // there is no stale-proxy evidence anymore.
+            if (lastWhen is null)
+                return false;
+            if (now - lastWhen.Value > window)
+                return false;
+            return lastWasStale;
         }
         catch
         {
