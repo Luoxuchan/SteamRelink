@@ -57,6 +57,24 @@ return r})()
 (()=>{try{const a=(typeof g_FriendsUIApp!=="undefined")&&g_FriendsUIApp;const c=a&&a.m_CMInterface;if(!c)return JSON.stringify({ok:false,error:"m_CMInterface unavailable"});return JSON.stringify({ok:true,connected:!!c.m_bConnected,loggedOn:!!c.m_bLoggedOn,failed:!!c.m_bConnectionFailed})}catch(e){return JSON.stringify({ok:false,error:String(e)})}})()
 """;
 
+    // Proxy cache refresh helpers for the "system proxy turned off after Steam started" case.
+    // test_os_suspend/test_resume bumps the generation counter of Steam's HTTP clients so the next
+    // request re-runs proxy discovery; Network.ForceRefresh() nudges them while ProxyRepairService
+    // has the temporary probe proxy in place. The content/download HTTP client still only
+    // re-discovers when it makes its own next request, which ProxyRepairService waits for in the
+    // background when recent content-log lines show that a download is actively retrying.
+    private const string SuspendScript = """
+(()=>{try{const c=(typeof SteamClient!=="undefined")&&SteamClient&&SteamClient.Console;if(!c||typeof c.ExecCommand!=="function")return JSON.stringify({ok:false,error:"ExecCommand unavailable"});c.ExecCommand("test_os_suspend");return JSON.stringify({ok:true})}catch(e){return JSON.stringify({ok:false,error:String(e)})}})()
+""";
+
+    private const string ResumeScript = """
+(()=>{try{const c=(typeof SteamClient!=="undefined")&&SteamClient&&SteamClient.Console;if(!c||typeof c.ExecCommand!=="function")return JSON.stringify({ok:false,error:"ExecCommand unavailable"});c.ExecCommand("test_resume");return JSON.stringify({ok:true})}catch(e){return JSON.stringify({ok:false,error:String(e)})}})()
+""";
+
+    private const string ForceRefreshProxyScript = """
+(()=>{try{const n=(typeof SteamClient!=="undefined")&&SteamClient&&SteamClient.System&&SteamClient.System.Network;if(!n||typeof n.ForceRefresh!=="function")return JSON.stringify({ok:false,error:"ForceRefresh unavailable"});const p=n.ForceRefresh();if(p&&typeof p.catch==="function")p.catch(()=>{});return JSON.stringify({ok:true})}catch(e){return JSON.stringify({ok:false,error:String(e)})}})()
+""";
+
     public static async Task<ProbeState> ProbeAsync(int port, CancellationToken cancellationToken = default)
     {
         try
@@ -300,6 +318,66 @@ return r})()
                 // Best effort only.
             }
         }
+    }
+
+    private static bool IsScriptOk(string? raw)
+    {
+        if (string.IsNullOrEmpty(raw))
+            return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                   && doc.RootElement.TryGetProperty("ok", out var okEl)
+                   && okEl.ValueKind == JsonValueKind.True;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// While ProxyRepairService has a temporary probe proxy in place, bumps Steam's HTTP proxy
+    /// generation counter with suspend/resume and calls ForceRefresh so the login/network client
+    /// re-discovers right away. The content/download client re-discovers on its next own request;
+    /// ProxyRepairService keeps the probe proxy available until that request happens.
+    /// </summary>
+    public static async Task<bool> RefreshProxyCacheAsync(int port, CancellationToken cancellationToken = default)
+    {
+        var target = await FindSharedTargetAsync(port, cancellationToken).ConfigureAwait(false);
+        if (target is null)
+            return false;
+
+        var suspendRaw = await EvaluateOnTargetAsync(target, SuspendScript, 2500, cancellationToken).ConfigureAwait(false);
+        if (!IsScriptOk(suspendRaw))
+            return false;
+
+        await Task.Delay(2500, cancellationToken).ConfigureAwait(false);
+
+        var resumeRaw = await EvaluateOnTargetAsync(target, ResumeScript, 2500, cancellationToken).ConfigureAwait(false);
+        if (!IsScriptOk(resumeRaw))
+            return false;
+
+        await Task.Delay(300, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var forceRaw = await EvaluateOnTargetAsync(target, ForceRefreshProxyScript, 2500, cancellationToken).ConfigureAwait(false);
+            if (!IsScriptOk(forceRaw))
+                AppLog.Warn("代理缓存修复：ForceRefresh 未返回成功，将依赖后续内容请求触发重新发现");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("代理缓存修复：ForceRefresh 调用异常：" + ex.Message);
+        }
+
+        // Give HTTP work threads time to run the discovery and replace the cached proxy endpoint.
+        await Task.Delay(2300, cancellationToken).ConfigureAwait(false);
+        return true;
     }
 
     public static async Task<ReconnectResult> ReconnectAsync(int port, CancellationToken cancellationToken = default)

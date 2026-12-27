@@ -48,6 +48,8 @@ internal static class Program
             }
         }
 
+        ProxyRepairService.RecoverInterruptedRepair();
+
         if (consoleMode is not null)
             return RunConsoleModeAsync(consoleMode, port).GetAwaiter().GetResult();
 
@@ -67,6 +69,7 @@ internal static class Program
 
         using var context = new TrayAppContext(port, startInTray, showEvent);
         Application.Run(context);
+        ProxyRepairService.Shutdown();
         AppLog.Info("SteamRelink 已退出");
         return 0;
     }
@@ -119,8 +122,18 @@ internal static class Program
                 {
                     try
                     {
+                        var proxyRepair = await ProxyRepairService.TryRepairAsync(port, requireStaleProxyEvidence: false, CancellationToken.None);
+                        if (proxyRepair.Attempted)
+                            Write($"[SteamRelink] proxy: repaired={proxyRepair.Repaired} contentRefreshed={proxyRepair.ContentCacheRefreshed} message={proxyRepair.Message}");
                         var result = await CdpClient.ReconnectAsync(port);
-                        var text = $"ok={result.Ok} reconnect={result.Reconnect} goOnline={result.GoOnline} friends={result.Friends} friendsManager={result.FriendsManager} errors=[{string.Join("; ", result.Errors)}]";
+                        var contentRefreshed = proxyRepair.ContentCacheRefreshed;
+                        if (proxyRepair.BackgroundCompletion is not null)
+                        {
+                            Write("[SteamRelink] proxy: waiting for Steam content downloader retry (up to ~30s)…");
+                            contentRefreshed = await proxyRepair.BackgroundCompletion;
+                            Write($"[SteamRelink] proxy: contentRefreshed={contentRefreshed} (system proxy restored)");
+                        }
+                        var text = $"ok={result.Ok} reconnect={result.Reconnect} goOnline={result.GoOnline} friends={result.Friends} friendsManager={result.FriendsManager} proxyRepaired={proxyRepair.Repaired} contentRefreshed={contentRefreshed} errors=[{string.Join("; ", result.Errors)}]";
                         Write("[SteamRelink] reconnect: " + text);
                         AppLog.Info("CLI --reconnect: " + text);
                         return result.Ok ? 0 : 1;

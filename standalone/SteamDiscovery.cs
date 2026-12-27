@@ -82,6 +82,37 @@ internal static class SteamDiscovery
         }
     }
 
+    /// <summary>Identity of the running steam.exe (PID + start time), or empty when not running.</summary>
+    public static string GetSteamProcessIdentity()
+    {
+        try
+        {
+            var processes = System.Diagnostics.Process.GetProcessesByName("steam");
+            try
+            {
+                if (processes.Length == 0)
+                    return string.Empty;
+                try
+                {
+                    return $"{processes[0].Id}:{processes[0].StartTime.ToUniversalTime().Ticks}";
+                }
+                catch
+                {
+                    return processes[0].Id.ToString();
+                }
+            }
+            finally
+            {
+                foreach (var process in processes)
+                    process.Dispose();
+            }
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
     public static bool IsWebHelperRunning()
     {
         try

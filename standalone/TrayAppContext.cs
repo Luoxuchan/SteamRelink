@@ -500,6 +500,7 @@ internal sealed class TrayAppContext : ApplicationContext
         try { _tray.Visible = false; } catch { }
 
         try { await _service.StopAsync(); } catch { }
+        try { ProxyRepairService.Shutdown(); } catch { }
 
         try { _service.Dispose(); } catch { }
         try { _callback.Dispose(); } catch { }

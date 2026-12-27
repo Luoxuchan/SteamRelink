@@ -73,6 +73,7 @@ internal sealed class SteamMonitorService : IDisposable
 
     private static readonly TimeSpan DisconnectDebounce = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan AttemptTimeout = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan ProxyRepairAttemptTimeout = TimeSpan.FromSeconds(26);
     private static readonly TimeSpan NoSteamGrace = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan SteamUptimeGrace = TimeSpan.FromSeconds(12);
 
@@ -94,6 +95,9 @@ internal sealed class SteamMonitorService : IDisposable
     private DateTime? _pendingAutoStart;
     private DateTime? _pendingManualStart;
     private DateTime? _nextAutoStart;
+    private bool _pendingAutoProxyRepair;
+    private bool _pendingManualProxyRepair;
+    private string? _proxyRepairDoneKey;
     private int _autoFailCount;
     private string? _lastReconnectText;
     private bool _steamActionInProgress;
@@ -253,6 +257,13 @@ internal sealed class SteamMonitorService : IDisposable
     {
         var ct = _cts.Token;
 
+        if (_proxyRepairDoneKey is not null)
+        {
+            var proxyState = ProxyRepairService.ReadSystemProxyState();
+            if (!proxyState.IsDirectMode)
+                _proxyRepairDoneKey = null;
+        }
+
         bool manualPending = false;
         string manualSource = string.Empty;
         if (Volatile.Read(ref _manualRequestCount) > 0)
@@ -343,7 +354,7 @@ internal sealed class SteamMonitorService : IDisposable
         {
             _disconnectedSince ??= now;
 
-            if (!_disconnectNotified && now - _disconnectedSince.Value >= DisconnectDebounce)
+            if (!_disconnectNotified && _pendingManualStart is null && now - _disconnectedSince.Value >= DisconnectDebounce)
             {
                 _disconnectNotified = true;
                 AppLog.Warn("检测到 Steam 断联");
@@ -355,25 +366,35 @@ internal sealed class SteamMonitorService : IDisposable
                     _nextAutoStart = now;
             }
 
-            if (_pendingAutoStart is DateTime autoStarted && now - autoStarted >= AttemptTimeout)
+            if (_pendingAutoStart is DateTime autoStarted && now - autoStarted >= (_pendingAutoProxyRepair ? ProxyRepairAttemptTimeout : AttemptTimeout))
             {
+                var attemptedProxyRepair = _pendingAutoProxyRepair;
                 _pendingAutoStart = null;
+                _pendingAutoProxyRepair = false;
                 _autoFailCount++;
                 var period = _settings.NormalizedPeriod();
                 _lastReconnectText = $"{DateTime.Now:HH:mm} 自动重连失败";
                 AppLog.Warn($"自动回连失败（第 {_autoFailCount} 次尝试），将在 {period} 秒后重试");
-                Notify(NotifyKind.AutoReconnectFailed, "自动重连失败", $"第 {_autoFailCount} 次自动重连后 Steam 仍未恢复连接，将在 {AppSettings.PeriodLabel(period)}后重试。", error: true);
+                var failureDetail = attemptedProxyRepair
+                    ? $"已尝试刷新直连代理缓存并重连，但第 {_autoFailCount} 次自动重连后 Steam 仍未恢复连接，将在 {AppSettings.PeriodLabel(period)}后重试。"
+                    : $"第 {_autoFailCount} 次自动重连后 Steam 仍未恢复连接，将在 {AppSettings.PeriodLabel(period)}后重试。";
+                Notify(NotifyKind.AutoReconnectFailed, "自动重连失败", failureDetail, error: true);
                 _nextAutoStart = autoStarted + TimeSpan.FromSeconds(period);
                 if (_nextAutoStart < now.AddSeconds(1))
                     _nextAutoStart = now.AddSeconds(1);
             }
 
-            if (_pendingManualStart is DateTime manualStarted && now - manualStarted >= AttemptTimeout)
+            if (_pendingManualStart is DateTime manualStarted && now - manualStarted >= (_pendingManualProxyRepair ? ProxyRepairAttemptTimeout : AttemptTimeout))
             {
+                var attemptedProxyRepair = _pendingManualProxyRepair;
                 _pendingManualStart = null;
+                _pendingManualProxyRepair = false;
                 _lastReconnectText = $"{DateTime.Now:HH:mm} 手动重连失败";
                 AppLog.Warn("手动重连未在超时时间内恢复连接");
-                Notify(NotifyKind.ManualResult, "重连失败", "已尝试重新连接 Steam，但仍未恢复在线。请检查网络或代理后重试。", error: true);
+                var failureDetail = attemptedProxyRepair
+                    ? "已尝试刷新直连代理缓存并重连，但仍未恢复在线。请检查网络或代理后重试。"
+                    : "已尝试重新连接 Steam，但仍未恢复在线。请检查网络或代理后重试。";
+                Notify(NotifyKind.ManualResult, "重连失败", failureDetail, error: true);
                 if (_settings.AutoReconnect && _nextAutoStart is null)
                     _nextAutoStart = now;
             }
@@ -460,12 +481,48 @@ internal sealed class SteamMonitorService : IDisposable
         if (_pendingAutoStart is not null)
         {
             _pendingAutoStart = null;
+            _pendingAutoProxyRepair = false;
             _nextAutoStart = now;
         }
         _pendingManualStart = null;
+        _pendingManualProxyRepair = false;
 
         var wasOnline = baseState == SteamLinkState.Connected;
         AppLog.Info($"手动重连（来源：{source}）…");
+
+        // When Windows' system proxy is off, Steam may still have the old proxy cached inside
+        // its HTTP clients (downloads then fail with "No connection" until Steam restarts).
+        // A brief probe-proxy round-trip clears that cache; it runs once per proxy-off epoch.
+        var proxyRepair = ProxyRepairResult.Skipped("无需刷新");
+        try
+        {
+            var proxyState = ProxyRepairService.ReadSystemProxyState();
+            if (proxyState.IsDirectMode)
+            {
+                var key = BuildProxyRepairKey(proxyState);
+                if (!string.Equals(_proxyRepairDoneKey, key, StringComparison.Ordinal))
+                {
+                    proxyRepair = await ProxyRepairService.TryRepairAsync(_port, requireStaleProxyEvidence: false, ct).ConfigureAwait(false);
+                    if (proxyRepair.Repaired)
+                    {
+                        _proxyRepairDoneKey = key;
+                        TrackProxyRepairBackground(proxyRepair.BackgroundCompletion, key);
+                    }
+                    else if (proxyRepair.Attempted)
+                        AppLog.Warn("手动重连：直连代理缓存刷新未成功：" + proxyRepair.Message);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("手动重连：直连代理缓存刷新异常：" + ex.Message);
+            proxyRepair = new ProxyRepairResult(true, false, ex.Message, null);
+        }
+
         try
         {
             var result = await CdpClient.ReconnectAsync(_port, ct).ConfigureAwait(false);
@@ -473,26 +530,35 @@ internal sealed class SteamMonitorService : IDisposable
             if (result.Reconnect) parts.Add("SteamClient.User.Reconnect()");
             if (result.GoOnline) parts.Add("SteamClient.User.GoOnline()");
             if (result.Friends) parts.Add(result.FriendsManager ? "WebLogonManager.ReconnectNow()" : "好友界面 Reconnect()");
+            if (proxyRepair.Repaired) parts.Add("直连代理缓存刷新");
 
             if (!result.Ok)
             {
                 var message = "Steam 未提供可用的重连接口" + (result.Errors.Count > 0 ? "：" + string.Join("；", result.Errors) : string.Empty);
+                if (proxyRepair.Repaired)
+                    message = "已完成直连代理缓存刷新，但 Steam 未提供可用的重连接口。";
                 _lastReconnectText = $"{DateTime.Now:HH:mm} 手动重连失败";
                 AppLog.Error($"手动重连失败：{message}");
                 Notify(NotifyKind.ManualResult, "重连失败", message, error: true);
                 return;
             }
 
-            if (wasOnline)
+            if (wasOnline && !proxyRepair.Repaired)
             {
                 _lastReconnectText = $"{DateTime.Now:HH:mm} 手动重连完成（在线）";
                 AppLog.Info("手动重连完成：Steam 当前已在线，已发送重连请求（" + string.Join(" + ", parts) + "）");
-                Notify(NotifyKind.ManualResult, "重连完成", "Steam 当前已在线，已发送一次重连请求。");
+                var onlineMessage = "Steam 当前已在线，已发送一次重连请求。";
+                if (proxyRepair.Attempted && !proxyRepair.Repaired)
+                    onlineMessage += "（直连代理缓存刷新未成功：" + proxyRepair.Message + "）";
+                Notify(NotifyKind.ManualResult, "重连完成", onlineMessage);
             }
             else
             {
-                _pendingManualStart = now;
-                _lastReconnectText = $"{DateTime.Now:HH:mm} 手动重连中…";
+                _pendingManualStart = DateTime.UtcNow;
+                _pendingManualProxyRepair = proxyRepair.Repaired;
+                _lastReconnectText = proxyRepair.Repaired
+                    ? $"{DateTime.Now:HH:mm} 手动重连中（刷新代理）…"
+                    : $"{DateTime.Now:HH:mm} 手动重连中…";
                 AppLog.Info("已发送手动重连请求，等待 Steam 恢复连接：" + string.Join(" + ", parts));
             }
         }
@@ -508,9 +574,52 @@ internal sealed class SteamMonitorService : IDisposable
     {
         var now = DateTime.UtcNow;
         _pendingAutoStart = now;
+        _pendingAutoProxyRepair = false;
         _nextAutoStart = null;
         var attempt = _autoFailCount + 1;
         AppLog.Info($"自动回连：开始第 {attempt} 次尝试");
+
+        // Automatic retries only run the proxy-cache repair when Steam's content log still
+        // shows traffic going through an old proxy while Windows' system proxy is off.
+        var proxyRepair = ProxyRepairResult.Skipped("无需刷新");
+        try
+        {
+            var proxyState = ProxyRepairService.ReadSystemProxyState();
+            if (proxyState.IsDirectMode)
+            {
+                var key = BuildProxyRepairKey(proxyState);
+                if (!string.Equals(_proxyRepairDoneKey, key, StringComparison.Ordinal))
+                {
+                    proxyRepair = await ProxyRepairService.TryRepairAsync(_port, requireStaleProxyEvidence: true, ct).ConfigureAwait(false);
+                    if (proxyRepair.Repaired)
+                    {
+                        _proxyRepairDoneKey = key;
+                        TrackProxyRepairBackground(proxyRepair.BackgroundCompletion, key);
+                    }
+                    else if (proxyRepair.Attempted)
+                        AppLog.Warn("自动回连：直连代理缓存刷新未成功：" + proxyRepair.Message);
+                }
+            }
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("自动回连：直连代理缓存刷新异常：" + ex.Message);
+            proxyRepair = new ProxyRepairResult(true, false, ex.Message, null);
+        }
+
+        if (proxyRepair.Repaired)
+        {
+            _pendingAutoProxyRepair = true;
+            AppLog.Info("自动回连：已刷新 Steam 直连代理缓存");
+        }
+
+        // The timeout starts after the optional proxy refresh so its suspend/resume round-trip
+        // does not eat into the time Steam gets to reconnect.
+        _pendingAutoStart = DateTime.UtcNow;
         try
         {
             var result = await CdpClient.ReconnectAsync(_port, ct).ConfigureAwait(false);
@@ -520,6 +629,7 @@ internal sealed class SteamMonitorService : IDisposable
                 if (result.Reconnect) parts.Add("SteamClient.User.Reconnect()");
                 if (result.GoOnline) parts.Add("SteamClient.User.GoOnline()");
                 if (result.Friends) parts.Add("好友界面 Reconnect()");
+                if (proxyRepair.Repaired) parts.Add("直连代理缓存刷新");
                 AppLog.Info("自动回连请求已发送：" + string.Join(" + ", parts));
             }
             else
@@ -539,21 +649,27 @@ internal sealed class SteamMonitorService : IDisposable
 
     private void CompleteAutoSuccess()
     {
+        var proxyRefreshed = _pendingAutoProxyRepair;
         _pendingAutoStart = null;
+        _pendingAutoProxyRepair = false;
         _nextAutoStart = null;
         var attempts = _autoFailCount + 1;
         _autoFailCount = 0;
         _lastReconnectText = $"{DateTime.Now:HH:mm} 自动重连成功";
-        AppLog.Info($"自动回连成功（第 {attempts} 次尝试），Steam 已恢复在线");
-        Notify(NotifyKind.AutoReconnectSuccess, "自动重连成功", "Steam 已恢复在线连接。");
+        AppLog.Info($"自动回连成功（第 {attempts} 次尝试），Steam 已恢复在线" + (proxyRefreshed ? "（已刷新直连代理缓存）" : string.Empty));
+        Notify(NotifyKind.AutoReconnectSuccess, "自动重连成功",
+            proxyRefreshed ? "Steam 已恢复在线连接，直连代理缓存已刷新。" : "Steam 已恢复在线连接。");
     }
 
     private void CompleteManualSuccess()
     {
+        var proxyRefreshed = _pendingManualProxyRepair;
         _pendingManualStart = null;
+        _pendingManualProxyRepair = false;
         _lastReconnectText = $"{DateTime.Now:HH:mm} 手动重连成功";
-        AppLog.Info("手动重连成功，Steam 已恢复在线");
-        Notify(NotifyKind.ManualResult, "重连成功", "Steam 已恢复在线连接。");
+        AppLog.Info("手动重连成功，Steam 已恢复在线" + (proxyRefreshed ? "（已刷新直连代理缓存）" : string.Empty));
+        Notify(NotifyKind.ManualResult, "重连成功",
+            proxyRefreshed ? "Steam 已恢复在线连接，直连代理缓存已刷新。" : "Steam 已恢复在线连接。");
     }
 
     private void ResetDisconnectedTracking()
@@ -562,8 +678,36 @@ internal sealed class SteamMonitorService : IDisposable
         _disconnectNotified = false;
         _pendingAutoStart = null;
         _pendingManualStart = null;
+        _pendingAutoProxyRepair = false;
+        _pendingManualProxyRepair = false;
         _nextAutoStart = null;
         _autoFailCount = 0;
+    }
+
+    private static string BuildProxyRepairKey(ProxySystemState state) =>
+        SteamDiscovery.GetSteamProcessIdentity() + "|" + (state.ProxyServer ?? string.Empty);
+
+    // The proxy repair may keep a short-lived probe-proxy window open in the background while
+    // waiting for Steam's content/download client to retry. If that background refresh could not
+    // confirm a direct connection, clear the per-epoch guard so the next reconnect can retry.
+    private void TrackProxyRepairBackground(Task<bool>? completion, string key)
+    {
+        if (completion is null)
+            return;
+        _ = completion.ContinueWith(t =>
+        {
+            var confirmed = t.Status == TaskStatus.RanToCompletion && t.Result;
+            if (confirmed)
+            {
+                AppLog.Info("代理缓存修复：后台已确认 Steam 内容下载器切换为直连");
+            }
+            else
+            {
+                AppLog.Warn("代理缓存修复：后台未能确认 Steam 内容下载器切换为直连，已允许下次重连再次尝试");
+                if (string.Equals(_proxyRepairDoneKey, key, StringComparison.Ordinal))
+                    _proxyRepairDoneKey = null;
+            }
+        }, TaskScheduler.Default);
     }
 
     // ---------- snapshot / notifications ----------
