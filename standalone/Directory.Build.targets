@@ -1,0 +1,27 @@
+<Project>
+
+  <!--
+    Size optimization: only applies to self-contained single-file PUBLISH.
+    Normal `dotnet build` / IDE debugging keeps the full runtime pack untouched.
+
+    Removes 27 framework assemblies that are (a) never loaded across our CLI/GUI/overlay/reconnect
+    workflows in AssemblyLoad tracing and (b) clearly outside this tool's feature set (PropertyGrid /
+    designer-time, ADO.NET, XML serializers, Visual Basic runtime, legacy ConfigurationManager,
+    DataContractSerializer, legacy code-page provider, LDAP, HttpListener, SMTP, CodeDom, PLINQ,
+    Transactions, Dataflow, EventLog/PerformanceCounter, OPC packaging, signed-XML, legacy WebClient).
+    All tiny type-forwarder facades and all networking/JSON/crypto-core assemblies are kept.
+  -->
+  <Target Name="SrPruneUnusedFrameworkForSingleFile"
+          BeforeTargets="GeneratePublishDependencyFile;_ComputeFilesToBundle"
+          Condition="'$(PublishSingleFile)' == 'true' and '$(SelfContained)' == 'true'">
+    <PropertyGroup>
+      <_SrPruneRegex>^(System\.Windows\.Forms\.Design(\.Editors)?|System\.Design|System\.Drawing\.Design|System\.Data(\.DataSetExtensions)?|System\.Data\.Common|System\.Private\.Xml|Microsoft\.VisualBasic(\.Core|\.Forms)?|System\.Configuration\.ConfigurationManager|System\.Private\.DataContractSerialization|System\.Text\.Encoding\.CodePages|System\.DirectoryServices|System\.Net\.HttpListener|System\.Net\.Mail|System\.CodeDom|System\.Linq\.Parallel|System\.Transactions\.Local|System\.Threading\.Tasks\.Dataflow|System\.Diagnostics\.(PerformanceCounter|EventLog|EventLog\.Messages)|System\.IO\.Packaging|System\.Security\.Cryptography\.Xml|System\.Net\.WebClient)\.dll$</_SrPruneRegex>
+    </PropertyGroup>
+    <ItemGroup>
+      <RuntimePackAsset Remove="@(RuntimePackAsset)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(RuntimePackAsset.Filename)%(RuntimePackAsset.Extension)', '$(_SrPruneRegex)'))" />
+      <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(RuntimeCopyLocalItems.Filename)%(RuntimeCopyLocalItems.Extension)', '$(_SrPruneRegex)'))" />
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.Filename)%(ResolvedFileToPublish.Extension)', '$(_SrPruneRegex)'))" />
+    </ItemGroup>
+  </Target>
+
+</Project>

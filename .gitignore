@@ -1,0 +1,14 @@
+# build outputs
+standalone/bin/
+standalone/obj/
+dist/
+dist-framework-dependent/
+
+# logs / local files
+*.log
+
+# VS / Rider / user files
+.vs/
+.idea/
+*.user
+*.suo

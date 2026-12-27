@@ -1,0 +1,342 @@
+# SteamRelink
+
+> Steam 无重启回连工具（独立版）——不关闭游戏、不重启 Steam，断联自动回连，也可以随时一键重连。
+>
+> GitHub：[Luoxuchan/SteamRelink](https://github.com/Luoxuchan/SteamRelink) · 许可：[MIT](LICENSE) · 最新发布：[Releases](https://github.com/Luoxuchan/SteamRelink/releases)
+
+SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，不依赖 Millennium / Decky）。
+当 Steam 网络断开、主界面下方显示“无连接”、好友与聊天显示“已断开连接”，而 Steam 自己的自动重连被 Connect Tokens 限流推迟时，SteamRelink 会检测断联、在 Steam 窗口内显示“回连”悬浮窗，并按设置自动触发 Steam 的重连接口。
+
+程序没有主界面，只常驻系统托盘：通过圆形图标颜色、悬停提示和右键菜单显示状态；仅保留一个可滚动的简约独立设置窗口。
+
+![SteamRelink 设置界面](docs/settings.png)
+
+## 主要功能
+
+- **断联检测 + 自动回连**：每秒轮询 Steam 连接状态，断联持续约 2 秒后触发通知并立即尝试回连一次；之后按设定周期重试（15 秒 / 30 秒 / 1 分钟 / 2 分钟 / 5 分钟，默认 30 秒）。每次尝试最多等待 12 秒，恢复在线即判定成功。
+- **Steam 内悬浮窗**：在 Steam 主窗口与好友列表的内部右上角显示“回连”悬浮窗，点击立即执行一次回连。显示方式按窗口独立设置，设置页分为 **Steam 主界面 / 好友界面** 两列，每列选项顺序为 **永不显示 / 断联时显示 / 常驻显示**；默认 **主界面断联时显示、好友界面常驻显示**。
+  - 左键点击：立即执行一次回连；
+  - 右键点击：弹出与托盘图标完全相同的右键菜单（可打开设置、立即重连、查看构建版本等）；
+  - 图标为单色闪电，**无外发光 / 投影 / 文字阴影**。
+- **纯托盘运行**：取消主窗口，仅保留托盘图标与右键菜单；左键双击托盘图标或再次运行 exe 可打开设置窗口。可在设置中隐藏托盘图标（主界面或好友界面至少一个悬浮窗为「常驻显示」时允许开启）。
+- **紧凑设置窗口**：内容区引入滚动条，默认客户区高度 600 逻辑像素（100% 缩放下 600px，150% 缩放下 900px 物理像素），页头和底栏固定；支持鼠标滚轮以及右侧细滚动条的拖动/点击。
+- **圆形多风格图标**：4 种圆形 Steam 风格图标可选，颜色表示连接状态；默认「经典」为抽象的白色八木天线（突出“连接”含义），同时作为 exe、窗口、标题栏和设置页的整个程序默认图标。
+- **构建版本号**：托盘/悬浮窗右键菜单、设置窗口标题栏与页脚显示构建版本；首次发布为 **1001**，当前为 **1005**，以后每次发布构建 +1。
+- **启动前明确确认**：启动时若检测到 Steam 未运行或未带 `-cef-enable-debugging` 参数，会先弹窗说明；默认按钮为“否”，只有明确点击“是”才会启动或重启 Steam。
+- **通知**：通过托盘气泡通知，可分别开关各项通知（见下方设置项）；隐藏托盘图标时通知会跳过并写入日志。
+
+## 悬浮窗位置与显示模式
+
+悬浮窗位于 Steam 主窗口右上角（标题栏按钮下方、地址栏行右侧）以及好友列表右上角（窗口控制按钮下方、个人资料区右侧）。下图为仅保留右上角局部并放大的示意截图（已裁剪去除账号与好友信息）：
+
+![Steam 主窗口悬浮窗](docs/main-overlay.png)
+
+![好友列表悬浮窗](docs/friends-overlay.png)
+
+> 上图为“常驻显示”示意图（两个窗口都设为常驻时的效果）。默认设置为 **Steam 主界面「断联时显示」/ 好友界面「常驻显示」**：在线时主界面悬浮窗隐藏、好友列表悬浮窗常驻显示。
+
+悬浮窗显示模式按窗口分别设置。设置页分为两列（Steam 主界面 / 好友界面），每列三个半宽按键自上而下按 **永不显示 / 断联时显示 / 常驻显示** 排列，点击即保存并生效：
+
+| 每列选项（自上而下） | Steam 主窗口 | 好友列表 |
+| --- | --- | --- |
+| 永不显示 | 永不显示 | 永不显示 |
+| 断联时显示 | 断联 / 回连时显示 | 断联 / 回连时显示 |
+| 常驻显示 | 始终显示 | 始终显示 |
+
+- 默认值：**Steam 主界面 = 断联时显示；好友界面 = 常驻显示**。
+- 旧版本（1001/1002）保存的单一 `OverlayMode` 设置会在首次加载时自动迁移到两个窗口的独立模式（例如旧 `仅好友界面常驻显示` → 主界面断联时显示、好友界面常驻显示），无需手动重设。
+- 主窗口按钮带“回连”文字；好友列表按钮为紧凑图标按钮。
+- 在线时按钮为蓝色；断联时为琥珀色；正在回连时闪电图标为琥珀色并做明暗呼吸（无外发光）。
+- 右键菜单与托盘菜单共用同一份菜单逻辑与内容。
+
+## 快速开始
+
+1. 双击 `dist\SteamRelink.exe`（win-x64 自包含单文件，约 34.28 MiB，无需安装 .NET 运行时；体积优化见下文「构建体积优化」）。
+2. 启动时会先检测 Steam：
+
+| 启动时检测到的状态 | 弹窗提示 | 确认后的动作 |
+| --- | --- | --- |
+| Steam 已运行且已带 `-cef-enable-debugging` | 不弹窗，直接进入托盘 | — |
+| Steam 正在运行但未带调试参数 | 「SteamRelink · 需要重启 Steam」，默认“否” | 点“是”后先 `steam.exe -shutdown` 再带 `-cef-enable-debugging` 启动 Steam（**会中断正在运行的游戏**） |
+| Steam 未运行 | 「SteamRelink · 启动 Steam」，默认“否” | 点“是”后带 `-cef-enable-debugging` 启动 Steam |
+| Steam 正在启动中 | 短暂等待直至界面就绪 | 就绪后不再打扰；若最终无调试端口则按“需要重启 Steam”处理 |
+
+3. 取消弹窗后程序仍会留在托盘（图标为灰/红色），可在之后通过托盘右键菜单“重启 Steam 以启用回连…”或“启动 Steam（带重连支持）”手动执行。
+4. 所有状态、自动/手动回连结果、设置变更都会写入日志 `%LOCALAPPDATA%\SteamRelink\SteamRelink.log`。
+
+## 托盘图标与右键菜单
+
+托盘图标为圆形徽章，颜色表示当前状态：
+
+![托盘图标状态](docs/tray-states.png)
+
+| 颜色 | 状态 |
+| --- | --- |
+| 绿色 | Steam 已连接（在线） |
+| 琥珀色 | Steam 已断连，或正在回连 |
+| 红色 | Steam 正在运行但未启用本地重连端口，需要重启 Steam |
+| 灰色 | 正在检测 / 等待 Steam 就绪 / Steam 未运行 |
+
+可选图标风格（在设置页「托盘图标风格」中点击卡片即时保存并刷新）：
+
+| 风格 | 图案 | 说明 |
+| --- | --- | --- |
+| 经典（默认） | 抽象白色八木天线 | 深蓝圆盘 + 指向性八木天线（长反射器、状态色有源振子、两根渐短引向器）；程序默认图标与 `assets\app.ico` 均来自这一风格 |
+| 极简徽章 | 白色闪电 | 状态色渐变实心圆盘 + 白色闪电 |
+| 霓虹光环 | 双链环 | 近黑圆盘 + 状态色霓虹环 + 两个互扣链环 |
+| 信号徽章 | 电波圆点 | 深蓝圆盘 + 状态色圆点与两道广播弧线 |
+
+默认「经典」八木天线同时是程序本身的图标（嵌入 `dist\SteamRelink.exe` 的 PE 图标资源，并用于设置窗口标题栏与页头）：
+
+<img src="docs/app-icon.png" width="96" alt="SteamRelink 默认八木天线图标">
+
+右键菜单每次打开都会刷新显示：当前状态、自动回连设置、主界面与好友界面的悬浮窗显示方式和注入状态、上次重连结果，以及“立即重新连接”、按需出现的“重启 Steam 以启用回连…” / “启动 Steam（带重连支持）”、“设置…”、“打开运行日志”、分隔线、“构建版本：1005”、“退出 SteamRelink”（下方截图为构建 1004 时拍摄，仅版本号更新为 1005，其余菜单项相同）：
+
+![右键菜单](docs/tray-menu.png)
+
+- 左键双击托盘图标或再次运行 exe：打开设置窗口（单实例，不会启动第二个程序）。
+- 关闭设置窗口只是隐藏，程序继续在托盘运行；只有托盘菜单“退出 SteamRelink”才会真正退出（退出时会尽量清理注入到 Steam 页面的悬浮窗）。
+- **隐藏托盘图标**：开启后托盘图标隐藏；只要主界面或好友界面**至少有一个**悬浮窗设为「常驻显示」就允许开启（两个都不是「常驻显示」时开关禁用；若已开启隐藏托盘，之后把主界面和好友界面都改成非「常驻显示」，会自动关闭隐藏并恢复托盘图标）。隐藏期间仍可通过悬浮窗右键菜单打开设置，或再次运行 `SteamRelink.exe` 唤出设置窗口。
+
+## 设置项
+
+设置保存在 `%LOCALAPPDATA%\SteamRelink\settings.json`，在设置窗口内修改后立即生效并持久化。设置窗口默认客户区 500×600 逻辑像素（150% DPI 下 750×900 物理像素，含标题栏与边框为 772×956），内容较长时通过右侧滚动条或鼠标滚轮滚动，页头与底栏固定：
+
+| 分组 | 设置项 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| 常规 | 开机启动 | 关 | 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\SteamRelink = "<exe 路径>" --tray`；关闭时删除该项 |
+| 常规 | 自动回连 | 开 | 断联稳定后立即尝试一次；失败后按周期重试 |
+| 常规 | 重试周期 | 30 秒 | 可选 15 秒 / 30 秒 / 1 分钟 / 2 分钟 / 5 分钟 |
+| Steam 内悬浮窗 | 主界面显示方式 | 断联时显示 | 与好友界面分列独立设置；列内顺序：永不显示 / 断联时显示 / 常驻显示 |
+| Steam 内悬浮窗 | 好友界面显示方式 | 常驻显示 | 与主界面分列独立设置；列内顺序：永不显示 / 断联时显示 / 常驻显示 |
+| Steam 内悬浮窗 | 隐藏托盘图标 | 关 | 主界面或好友界面至少一个为「常驻显示」时可开启；两个都未常驻时开关禁用，已开启的会自动关闭并恢复托盘图标；隐藏时通知跳过并写日志 |
+| 托盘图标风格 | 图标风格 | 经典（八木天线） | 经典 / 极简徽章 / 霓虹光环 / 信号徽章；点击预览卡片即时保存并更新托盘图标 |
+| 通知 | 总通知 | 开 | 关闭后不再弹出任何系统通知（不影响日志与悬浮窗） |
+| 通知 | 启动通知 | 开 | 程序启动时提示已在后台监测 |
+| 通知 | 断连通知 | 开 | 检测到 Steam 断联时提示 |
+| 通知 | 自动重连成功通知 | 开 | 自动回连后恢复在线时提示 |
+| 通知 | 自动重连失败尝试通知 | 关 | 某次自动回连尝试超时失败时提示（之后会按周期继续重试） |
+| 通知 | 手动重连结果通知 | 开 | 通过悬浮窗或托盘菜单手动重连成功/失败时提示 |
+| Steam 启动集成（可选） | 启动项带调试参数 | 未启用 | 仅修改 Steam 的 Run 启动项与 Steam 快捷方式，不会自动写入；点击“启用…”/“撤销”并确认后才会修改系统 |
+
+> “开机启动”只控制 SteamRelink 自身是否随 Windows 启动；“Steam 启动集成”是另一项可选设置，让 Steam 自身启动时带上 `-cef-enable-debugging`。两者互不绑定。
+
+## 工作原理
+
+- Steam 客户端内置 Chromium 调试入口：以 `-cef-enable-debugging` 启动时，steamwebhelper 在 `127.0.0.1:8080` 开放本地 CDP。
+- SteamRelink 连接该端口，在 Steam 的 `SharedJSContext` 页面里读取好友/共享连接状态（`g_FriendsUIApp.m_CMInterface` 的 `m_bConnected` / `m_bLoggedOn` / `m_bConnectionFailed`），并调用 Steam 自己的重连接口：
+  - `SteamClient.User.Reconnect()`：登录错误弹窗“重试”按钮调用的接口；离线/断开时立即发起新一轮 CM 连接重试，已在线时是安全的 no-op。
+  - `SteamClient.User.GoOnline()`：从离线/离线模式恢复在线（已在线时无副作用）。
+  - `g_FriendsUIApp.Reconnect()`：重建好友与聊天界面共享连接；同时兼容旧版 `WebLogonManager.ReconnectNow()`（存在才调用）。
+- 悬浮窗注入（脚本版本 4）：在 `Steam` 主窗口和 `好友列表` 两个 CEF 页面中，把固定定位宿主挂到 `document.documentElement` 右上角，并用 Shadow DOM 隔离页面样式，不依赖 Steam 内部的 hash 类名。每次轮询都以幂等方式分别同步两个窗口的显隐与阶段（online / disconnected / reconnecting），页面重载后会自动重新注入。
+  - 左键点击：通过 `fetch('http://127.0.0.1:<随机端口>/reconnect?token=<随机令牌>', { mode: 'no-cors' })` 通知本机 SteamRelink 进程；
+  - 右键点击：通过同一回调服务的 `/menu?token=...` 通知本机显示与托盘共用的右键菜单；
+  - 页面内按钮样式不包含 `box-shadow`、`filter`、`text-shadow` 等任何外发光；悬浮窗右键菜单会强制切到前台，避免后台进程弹出菜单被 Steam 抢焦点而无法点击。
+- 自动回连状态机（约 1 秒轮询一次）：
+  1. 连接状态连续约 2 秒离线 → 判定“断联” → 发送断连通知；
+  2. 若开启自动回连：立即发送第 1 次重连请求并进入“正在回连…”；
+  3. 12 秒内恢复在线 → 判定成功 → 发送自动重连成功通知并重置计数；
+  4. 12 秒未恢复 → 判定本次失败（默认不通知）→ 按设定周期安排下一次尝试，如此循环；
+  5. 若在已断联状态下重新打开自动回连开关，也会立即开始尝试；
+  6. 手动回连也会等待 12 秒判定结果；在线时手动点一下则立即返回“当前已在线，已发送一次重连请求”。
+- 它不会关闭游戏、不会重启 Steam，也不修改 Steam 安装文件；只有用户明确确认后才启动/重启 Steam，或在用户点击“启用…”后修改启动项与快捷方式。
+
+## 命令行模式（适合脚本 / 排障）
+
+`SteamRelink.exe` 是 GUI 程序；带命令行参数时进入无窗口模式，结果同时写入日志 `%LOCALAPPDATA%\SteamRelink\SteamRelink.log`。
+
+| 参数 | 说明 | 退出码 |
+| --- | --- | --- |
+| 无参数 | 启动托盘程序（单实例，无主界面） | — |
+| `--tray` | 同上（供开机启动使用） | — |
+| `--port N` | 指定 Steam 调试端口（默认 8080，需与启动参数的 `-devtools-port N` 一致） | — |
+| `--status` | 检测状态与连接状态（输出 probe / steamRunning / connection） | 0=就绪；1=端口已开但界面未就绪；2=未开端口且 Steam 未运行；3=Steam 正在运行但未启用重连端口 |
+| `--reconnect` | 立即执行一次重连 | 0=成功调用到重连 API；1=失败 |
+| `--restart-debug` | 关闭 Steam（如正在运行）并以 `-cef-enable-debugging` 重新启动，最多等待 70 秒界面就绪 | 0=就绪；1=失败 |
+| `--preview-integration` | 只读预览“Steam 启动集成”会改哪些项，不写入 | 0 |
+| `--help` | 显示帮助 | 0 |
+
+## 安全提示与限制
+
+- 开启 `-cef-enable-debugging` 后，Steam 会在 `127.0.0.1:8080` 提供本地 CDP 接口，本机上任何程序都能借此执行 JS 控制 Steam 界面。请只在自己信任的电脑上启用。
+- 给 Steam 快捷方式 / 启动项追加调试参数的做法与 2026-12 火绒安全报告里某恶意程序的手法相似，杀毒软件可能对相关行为敏感；如遇拦截请自行判断是否放行。所有系统改动都必须由用户在界面中确认后才会发生。
+- 重连只能让 Steam 立即重新尝试连接，不能修复代理 / 路由 / 网卡本身的问题。如果代理本身不通，请先恢复代理再重连。
+- 重连发起后需要几秒完成 CM 握手与登录（实测约 7~9 秒，取决于当前网络 / 代理延迟）；若某次恢复耗时略超 12 秒，可能出现该次判定失败、下一轮轮询随即识别为已连接的情况。
+- 自动回连尝试超时为 12 秒；若网络本身长时间不可用，程序会按设定周期持续重试而不会卡死，可在设置中关闭自动回连或调长周期。
+- 该方式依赖 Steam 客户端当前的 JS 接口（在本机 Steam build `1797911173`、Chromium 126 上验证）。Steam 更新后接口若改名，程序仍会尝试调用存在的接口并把结果写入日志。
+- 若 8080 端口被其他程序占用，可用 Steam 参数 `-devtools-port <端口>` 启动 Steam，并用 `SteamRelink.exe --port <端口>` 对齐。
+- 开机启动项记录的是当前 exe 路径；移动 exe 后需要在设置里关闭再打开“开机启动”以更新路径。
+- 隐藏托盘图标后没有托盘气泡入口，通知会直接跳过并写入日志；需要恢复托盘或改回设置时，可通过悬浮窗右键菜单或再次运行 exe 打开设置窗口。
+
+## 构建版本规则
+
+- 当前构建版本：**1005**（定义在 `standalone\BuildInfo.cs` 的 `BuildInfo.BuildNumber`，并同步到 `SteamRelink.csproj` 的 `Version=1.0.1005` / `FileVersion=1.0.1005.0` / `AssemblyVersion=1.0.1005.0`）。
+- 以后每次发布新构建，都将 `BuildInfo.BuildNumber` 与 csproj 的版本字段同步 +1（使用根目录 `build-release.ps1` 可自动完成）；设置窗口标题栏、页脚，以及托盘/悬浮窗右键菜单都会自动读取并显示新版本号。
+- 构建记录：
+  - **1001**：首个正式构建（设置滚动条、四种悬浮窗模式、悬浮窗右键菜单、隐藏托盘图标联动、无外发光闪电图标、多图标风格、经典八木天线默认图标）。
+  - **1002**：重新发布可执行文件并确保嵌入经典八木天线 16～256 多尺寸图标（提取资源与 `assets\app.ico` 逐字节一致），同时通知 Windows Shell 刷新该 exe 的图标缓存。
+  - **1003**：悬浮窗设置改为两列独立设置（Steam 主界面 / 好友界面），每列按键自上而下为 永不显示 / 断联时显示 / 常驻显示，按键宽度为原来的一半（108 逻辑像素）；默认主界面断联时显示、好友界面常驻显示；自动迁移旧版单一 `OverlayMode` 设置；隐藏托盘图标改为只要任一悬浮窗常驻显示即可开启，两个都未常驻时自动关闭并恢复托盘。
+  - **1004**：在完全不改变显示效果、交互与功能的前提下做自包含单文件体积优化——发布阶段仅剔除 27 个实测与功能均不使用的框架 DLL（保留全部转发门面 DLL、网络/JSON/加密核心库），并去除静态宿主 PE 内 1.29 MiB 的崩溃转储 DAC 辅助资源后紧凑重排包体偏移。EXE 从 **49,245,821 B（46.96 MiB）** 降至 **35,947,531 B（34.28 MiB）**，缩小 **27.00%**；仍为免装 .NET 的自包含单文件，图标 9 帧逐字节不变。
+  - **1005**：首次以 MIT 许可在 GitHub 公开的开源发布构建——新增根目录 `LICENSE`（`Copyright (c) 2026 Luoxuchan`）与 `THIRD-PARTY-NOTICES.txt`（打包的 .NET 10.0.3 运行时与 Windows 桌面运行时 MIT 许可及第三方声明），并作为嵌入资源写入 EXE；更新 csproj 版权/作者/仓库地址元数据；`.gitignore` 排除 `dist/`；早期未采用的 `millennium-plugin/` 原型移出仓库；README 增补许可、第三方声明与 Valve 非官方声明。EXE 为 **35,962,211 B（34.30 MiB）**，仅比 1004 增加 14,680 B（嵌入声明压缩后），功能与界面不变。
+
+## 开源许可与声明
+
+- **本项目许可**：SteamRelink 以 [MIT License](LICENSE) 开源，`Copyright (c) 2026 [Luoxuchan](https://github.com/Luoxuchan)`。
+- **第三方组件声明**：自包含单文件 EXE 打包了 Microsoft .NET Runtime 10.0.3（`Microsoft.NETCore.App.Runtime.win-x64`）与 Microsoft Windows Desktop Runtime 10.0.3 / Windows Forms（`Microsoft.WindowsDesktop.App.Runtime.win-x64`），两者均为 MIT 许可（`Copyright (c) .NET Foundation and Contributors`）。完整许可与第三方声明见根目录 [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt)；该文件与 `LICENSE` 已同时作为嵌入资源编译进 `SteamRelink.dll`（资源名 `SteamRelink.LICENSE.txt` / `SteamRelink.THIRD-PARTY-NOTICES.txt`）并随 GitHub Release 附件分发。
+- **非官方声明**：SteamRelink 是非官方第三方工具，与 Valve Corporation 无关联，未获 Valve 认可或授权；“Steam”是 Valve Corporation 的商标。本项目不包含 Valve 的源代码、图标或其他素材，程序图标为原创的抽象八木天线。
+- **文档截图**：README 与 `docs/` 中出现的 Steam 客户端界面截图仅作功能展示，相关界面与商标权利归 Valve Corporation 所有，不在本项目 MIT 许可范围内。
+
+## 构建体积优化（1004）
+
+### 1. 体积来自哪里
+
+对 1003 基线单文件解包分析后确认：应用自身 `SteamRelink.dll` 压缩后仅约 **98 KB**，体积大头全部是自包含运行时——
+
+| 组成部分 | 基线 1003 占用（文件中） | 说明 |
+| --- | --- | --- |
+| 静态链接宿主 `singlefilehost.exe`（PE 本体） | 10,004,992 B（9.54 MiB，未压缩） | 内含静态编进的 coreclr / jit / hostfxr / hostpolicy；其中 `.rsrc` 资源段含 **1,351,520 B** 的 `MINIDUMP_EMBEDDED_AUXILIARY_PROVIDER`（`mscordaccore` 崩溃转储辅助库） |
+| 200 个托管框架 DLL（压缩后） | 约 37.38 MiB（原始合计 92.35 MiB） | 已用 Deflate 最高压缩等级（`SmallestSize` / level 9）压缩，重压缩无额外收益 |
+| `deps.json` / `runtimeconfig.json` / manifest | 约 41 KB | 未压缩，随包体大小自动更新 |
+
+### 2. 尝试过并排除的方案
+
+- **经典小宿主 `apphost.exe`（约 195 KB）替换大静态宿主**：测试可生成约 37.6 MB 的单文件外壳，但经典 `apphost` 不内嵌 `hostpolicy`/`hostfxr` 的单文件包体加载逻辑，独立目录运行时无法从包内找到 `runtimeconfig.json`，启动失败，已排除。
+- **调高压缩等级 / 开启 `InvariantGlobalization` / 清空 `SatelliteResourceLanguages`**：托管条目已经是 `SmallestSize` 等级，重压缩逐字节等大；Windows .NET 10 自包含包内本就没有 ICU dat；清空语言参数反而引入全部卫星资源使 EXE 变大到 51.8 MB。
+- **UPX / 外部加壳**：破坏或干扰单文件 overlay 数据定位，且易触发杀毒误报（README 已说明火绒对相关行为敏感），不采用。
+- **`PublishTrimmed` 裁剪**：官方不支持 WinForms 完整裁剪；本程序设置使用 `System.Text.Json` 反射序列化，裁剪存在丢属性/类型导致设置读写或界面异常的风险，不采用。
+- **ReadyToRun / NativeAOT**：R2R 会额外增加原生代码体积；NativeAOT 不支持 WinForms。
+- **把默认产物改成非自包含（framework-dependent）**：能降到约 398 KiB，但要求目标机已装 .NET 10 桌面运行时，违背“运行依赖打包进单文件、双击即用”的默认交付约定，因此只作为脚本可选开关提供（见下），默认 `dist` 仍保持自包含。
+
+### 3. 实际采用的两项无损优化
+
+1. **仅在自包含单文件发布时剔除 27 个未使用框架 DLL**（`standalone\Directory.Build.targets`）：
+   - 先用程序集加载追踪（`AppDomain.AssemblyLoad`）跑遍 CLI 模式、启动气泡通知、设置页全部开关/图标卡片/两列悬浮窗按键、悬浮窗右键菜单、手动回连等流程，确认运行时只加载 **60 个**程序集。
+   - 剔除对象全部经过源码引用核查且属于明确无关的功能模块：`System.Windows.Forms.Design*`、`System.Design`、`System.Drawing.Design`（设计时/PropertyGrid）、`System.Data*`（ADO.NET 四件套）、`System.Private.Xml`（XML 读取/序列化目标库）、`Microsoft.VisualBasic*`、`System.Configuration.ConfigurationManager`、`System.Private.DataContractSerialization`、`System.Text.Encoding.CodePages`、`System.DirectoryServices`（LDAP）、`System.Net.HttpListener`（本程序回调服务用 `TcpListener`）、`System.Net.Mail`、`System.CodeDom`、`System.Linq.Parallel`、`System.Transactions.Local`、`System.Threading.Tasks.Dataflow`、`System.Diagnostics.EventLog*` / `PerformanceCounter`、`System.IO.Packaging`、`System.Security.Cryptography.Xml`、`System.Net.WebClient`。
+   - **保留**所有 9–11 KB 的类型转发门面 DLL（如 `netstandard`、`mscorlib`、`System.Xml.*` 门面）以及全部网络/HttpClient/ClientWebSocket/JSON/核心加密库。
+   - 通过同时从 `RuntimePackAsset` 与 `ResolvedFileToPublish` 移除，让打包任务自动生成的内嵌 `deps.json` 与包内条目**严格一致**（实测 173 个托管 DLL 双向差集均为 0）。普通 `dotnet build` 与 IDE 调试不受影响。
+2. **剥离崩溃转储 DAC 资源并紧凑重排单文件偏移**（`tools\Optimize-SingleFile.ps1`）：
+   - `mscordaccore` 的 1,351,520 B 内嵌资源只供事后 dump 调试器解析堆栈使用，程序正常运行、显示、回连均不加载。
+   - 用 Win32 `UpdateResource` 删除该资源项（图标 9 帧、组图标、版本与清单资源原样保留，实测 SHA-256 哈希逐帧一致），在 Windows 重建 PE 后把原 bundle 数据紧接新 PE 尾部重排，并同步修正 bundle 定位标记处的 headerOffset、`deps.json` / `runtimeconfig.json` 偏移及全部条目的绝对偏移；写出前逐项校验偏移边界和 JSON 起始字节。
+
+### 4. 优化效果对比
+
+| 构建变体 | EXE 大小 | 相对 1003 基线 | 运行依赖与使用方式 |
+| --- | --- | --- | --- |
+| 1003 基线（自包含单文件） | 49,245,821 B（46.96 MiB） | 基准 | 单文件、无需装 .NET |
+| 仅剔除 27 个框架 DLL（未做 DAC 剥离） | 37,299,211 B（35.57 MiB） | -24.25% | 单文件、无需装 .NET |
+| **1004 正式交付（自包含 + 两项优化）** | **35,947,531 B（34.28 MiB）** | **-27.00%（少 12.68 MiB）** | **与 1003 完全相同：单文件、双击即用** |
+| 可选 `-FrameworkDependent`（非默认） | 407,743 B（约 398 KiB / 0.39 MiB） | -99.17% | 不打包运行时，需目标机已装 `Microsoft.WindowsDesktop.App 10.x`（本机已装 10.0.11） |
+
+## 从源码构建
+
+环境：Windows 10/11 x64 + .NET 10 SDK（含 Windows Desktop）。
+
+推荐使用根目录一键发布脚本（自动递增构建号并同步 `BuildInfo.cs` 与 csproj 版本字段、清空 `bin/obj` 防止增量打包缓存复用旧文件清单、执行自包含单文件发布 + DAC 优化）：
+
+```powershell
+# 默认：自包含单文件并输出到 dist\SteamRelink.exe，构建号自动 +1
+.\build-release.ps1
+
+# 保持当前构建号重新构建同一个版本（不递增）
+.\build-release.ps1 -SkipVersionBump
+
+# 仅当本机/目标机已安装 .NET 10 桌面运行时时，可选生成约 398 KiB 的非自包含单文件到 dist-framework-dependent\
+.\build-release.ps1 -FrameworkDependent
+```
+
+也可以手动执行原始命令（不递增版本号；其中 `Directory.Build.targets` 的 DLL 精简仍会生效，再单独跑 `tools\Optimize-SingleFile.ps1` 即可得到与一键脚本相同的结果）：
+
+```powershell
+dotnet build standalone\SteamRelink.csproj -c Release
+dotnet publish standalone\SteamRelink.csproj -c Release -r win-x64 -p:SelfContained=true `
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+  -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false -o dist
+pwsh -File tools\Optimize-SingleFile.ps1 -InputPath dist\SteamRelink.exe
+```
+
+产物：`dist\SteamRelink.exe`（自包含单文件；WinForms + HttpClient + ClientWebSocket + Registry + WScript.Shell COM，无 NuGet 外部依赖）。
+
+源码结构：
+
+```text
+LICENSE                     # MIT 许可（Copyright (c) 2026 Luoxuchan）
+THIRD-PARTY-NOTICES.txt     # 打包的 .NET 10.0.3 运行时 / Windows 桌面运行时许可与第三方声明（同时嵌入 EXE）
+build-release.ps1           # 一键发布：构建号自动递增 + 清理增量缓存 + 自包含发布 + 包体优化
+tools/Optimize-SingleFile.ps1 # 剥离 minidump DAC 资源并重排单文件包体绝对偏移（带自检）
+standalone/
+  Directory.Build.targets   # 仅在自包含单文件发布时剔除 27 个未使用框架 DLL（不影响 dotnet build / 调试）
+  SteamRelink.csproj        # net10.0-windows WinExe，PerMonitorV2，应用图标，版本 1.0.1005，嵌入 LICENSE / THIRD-PARTY-NOTICES
+  BuildInfo.cs              # 构建版本号（1005，后续发布 +1）
+  Program.cs                # 入口：单实例、托盘上下文、CLI 模式
+  TrayAppContext.cs         # 托盘图标颜色/风格/提示、动态右键菜单、启动确认流程、退出清理
+  SteamMonitorService.cs    # 单一监测循环：断联状态机、自动/手动回连、通知分发、悬浮窗同步
+  SettingsForm.cs           # 简约暗色设置窗口（固定页头页脚 + 可滚动内容区 + 悬浮窗两列独立设置 + 手动 DPI 布局）
+  ScrollBarControl.cs       # 设置窗口用的细窄自定义垂直滚动条
+  ToggleSwitch.cs           # 设置窗口用的开关控件
+  IconStyleOption.cs        # 设置窗口用的托盘图标风格预览选择卡片
+  CdpClient.cs              # CDP 目标发现、WebSocket Runtime.evaluate、状态读取/重连/悬浮窗注入
+  OverlayScripts.cs         # 主窗口与好友列表悬浮窗脚本（Shadow DOM，闪电图标，无外发光）
+  LocalCallbackServer.cs    # 仅监听 127.0.0.1 随机端口的回调服务（随机令牌校验，/reconnect 与 /menu）
+  SteamLauncher.cs          # 启动 / -shutdown 重启并带调试参数
+  SteamDiscovery.cs         # 注册表定位 steam.exe、进程检测与运行时长
+  StartupIntegration.cs     # 可选 Steam 启动集成（启用/撤销/预览/状态）
+  AutoStartManager.cs       # SteamRelink 自身开机启动（HKCU Run\SteamRelink）
+  AppSettings.cs            # 设置模型与 settings.json 读写（主界面/好友界面独立悬浮窗模式、旧版 OverlayMode 迁移、隐藏托盘、图标风格等）
+  AppLog.cs                 # %LOCALAPPDATA%\SteamRelink\SteamRelink.log 轮转日志
+  IconFactory.cs            # 运行时绘制 4 种圆形图标风格 × 状态色（默认经典=八木天线）与设置窗口图标
+  app.manifest              # asInvoker、longPathAware
+  assets\app.ico            # 16~256px 多尺寸应用图标（经典八木天线）
+docs/                       # 界面、悬浮窗、托盘图标与右键菜单截图
+```
+
+> `dist/` 与 `dist-framework-dependent/` 为构建输出，已加入 `.gitignore` 不纳入 Git 仓库；正式单文件 EXE 与 `LICENSE`、`THIRD-PARTY-NOTICES.txt` 通过 [GitHub Releases](https://github.com/Luoxuchan/SteamRelink/releases) 分发。
+
+核心 JS 载荷（在 Steam 的 `SharedJSContext` 中执行，带存在性检查与 try/catch）：
+
+```js
+SteamClient.User.Reconnect();
+SteamClient.User.GoOnline();
+g_FriendsUIApp.Reconnect(); // Promise，catch 忽略
+// 若 g_FriendsUIApp.m_DesktopApp.WebLogonManager.ReconnectNow() 存在也会调用
+```
+## 已验证记录
+
+### 构建 1005（MIT 开源发布，2026-12-27，本机 Windows 150% DPI / Steam build 1797911173）
+
+- 许可与元数据：根目录新增 `LICENSE`（MIT，`Copyright (c) 2026 Luoxuchan`）与 `THIRD-PARTY-NOTICES.txt`（81,730 B：.NET Runtime 10.0.3 的 `LICENSE.TXT`、`THIRD-PARTY-NOTICES.TXT` 与 Windows Desktop Runtime 10.0.3 的 `LICENSE`）；`SteamRelink.csproj` 的 `Company` / `Authors` / `Copyright` / `RepositoryUrl` 已更新为 Luoxuchan 与仓库地址，并将两份声明作为 `EmbeddedResource` 嵌入 EXE（`SteamRelink.LICENSE.txt` 1,065 B、`SteamRelink.THIRD-PARTY-NOTICES.txt` 81,730 B，已从编译产物 `SteamRelink.dll` 的 manifest resources 读取核对）。
+- 体积与版本：`dist\SteamRelink.exe` 为 **35,962,211 B（34.30 MiB）**，较 1004 的 35,947,531 B 仅增加 14,680 B；`FileVersion=1.0.1005.0`、`LegalCopyright=Copyright (c) 2026 Luoxuchan`；`--help` 首行显示「构建版本 1005」；9 个 PE 图标帧仍与 `assets\app.ico` 逐字节一致（SHA-256 全部相等）。
+- 运行验证：把构建 1005 的单文件 EXE 复制到仅含该文件的干净目录执行 `--help`（退出码 0）与 `--status`（`probe=Ready`、`online=True`，退出码 0）正常，目录内未落地任何外部 DLL。
+- 界面验证：设置窗口标题「SteamRelink 设置 · 构建版本 1005」、页脚「构建版本 1005」，DWM 可视外框 754×947（150% 缩放），布局、两列半宽悬浮窗按键与滚动条与 1004 一致；已重拍 `docs/settings.png`（754×947）。`docs/tray-menu.png` 仍为 1004 版截图（仅版本号不同）。
+- 仓库整理：早期 `millennium-plugin/` 原型移出仓库并归档到同级目录 `..\SteamRelink-legacy\millennium-plugin`；`.gitignore` 增加 `dist/`、`dist-framework-dependent/`、`*.log`；`docs/main-overlay.png` 与 `docs/friends-overlay.png` 已裁剪为右上角局部并放大，去除账号昵称、好友列表与商店页面内容；仓库仅提交源码、脚本、文档与许可声明，EXE 与声明文件通过 GitHub Releases 发布。
+
+### 构建 1004（体积优化后完整回归，2026-12-27，本机 Windows 150% DPI / Steam build 1797911173）
+
+- 体积与版本：`dist\SteamRelink.exe` 为 **35,947,531 B（34.28 MiB）**，较 1003 的 49,245,821 B 减少 **13,298,290 B（-27.00%）**；`FileVersion=1.0.1004.0`，`--help` 首行显示「构建版本 1004」，构建号已同步到 `BuildInfo.cs` 与 csproj 全部版本字段。普通 `dotnet build -c Release` 0 警告 0 错误。
+- 包体与依赖一致性：bundle v6 共 175 个条目（173 个托管 DLL + 内嵌 `deps.json` + `runtimeconfig.json`）；内嵌 `deps.json` 的 173 个 runtime DLL 与包内 DLL 双向差集均为 0；全部条目偏移均在 PE 之后、bundle 头之前（0 越界）。
+- PE 图标与资源：DAC 剥离重排后 9 个 `RT_ICON` 图标帧与组图标（`RT_GROUP_ICON`）的 SHA-256 与原版完全一致；Shell 图标缓存已刷新；在只有单个 EXE 的干净目录中运行 `--help` / `--status` 正常，目录内未落地任何外部 DLL（仍为自包含单文件）。
+- 在线悬浮窗与默认显示：好友界面默认「常驻显示」注入后约 2.2 秒可见（`visible=true`），主界面默认「断联时显示」在线时 `visible=false`；Shadow DOM 内所有元素计算样式 `box-shadow` / `filter` / `text-shadow` 均无发光（过滤后为空数组）。
+- 设置界面与交互：设置窗口标题「SteamRelink 设置 · 构建版本 1004」，页脚「构建版本 1004」，DWM 可视外框实测 754×947（150% 缩放），与 1003 截图布局一致（两列半宽按键、八木天线图标、滚动条、高亮态完全相同）；重拍的 `docs/settings.png`（754×947）与 `docs/tray-menu.png`（含「构建版本：1004」和两窗口悬浮窗状态行）已更新。
+- 点击实测：主界面/好友界面两列 6 个开关切换即时写入 `settings.json` 并同步 Steam 悬浮窗显隐（同一精简配置包上逐项实测）；隐藏托盘规则（无一常驻禁用、任一常驻可开、关闭恢复）实测符合预期；4 种图标风格卡片点击依次写入 `Classic/Mono/Neon/Signal`；开机启动开关写入/删除 `HKCU\Run\SteamRelink` 实测生效；总通知关闭后子通知开关禁用（与既有规则一致）。正式 `dist` 1004 产物另行实测了启动、悬浮窗默认显隐、设置窗口尺寸/截图、悬浮窗右键菜单与状态检测。
+- 回连与异常分支：`--reconnect` 对真实 Steam（8080）执行重连退出码 0（`reconnect=True goOnline=True friends=True`）；`--status` 退出码 0；右键悬浮窗弹出共用菜单成功且菜单归属本进程并切到前台，Esc 正常关闭；用关闭端口 `--port 19999` 模拟未启用调试端口，启动确认弹窗「SteamRelink · 需要重启 Steam」正常弹出，按默认“否”关闭且不影响原 Steam 进程（8080 状态随后检测仍在线正常），该端口下 `--reconnect` 干净返回退出码 1 与错误说明；测试全程日志无 `FileNotFound` / `TypeLoad` / `Could not load` / 未处理异常记录。
+- 可选 `-FrameworkDependent` 分支：已实测生成 407,743 B 单文件并在仅含该 EXE 的干净目录正常执行 `--status`（退出码 0）；默认交付未使用该模式，仍为自包含。
+
+### 构建 1003（功能与界面基线，本机 Windows 150% DPI / Steam build 1797911173）
+
+
+- 设置窗口：默认客户区 750×900 物理像素（500×600 逻辑像素；含外框 772×956），固定页头与底栏；鼠标滚轮上下滚动、右侧细滚动条拖动到最底部均已实测；新增悬浮窗两列半宽按键后正文可正常滚动到底部，页头页脚固定。
+- 悬浮窗显示设置（1003）：设置页「Steam 内悬浮窗」分为 `Steam 主界面` / `好友界面` 两列，每列 3 个 108×28 逻辑像素半宽按键，自上而下为 永不显示 / 断联时显示 / 常驻显示；默认高亮主界面「断联时显示」、好友界面「常驻显示」。
+- 悬浮窗默认显示：无设置文件启动时，在线状态下主界面 `visible=false`、好友列表 `visible=true`；`settings.json` 的 `MainOverlayMode` / `FriendsOverlayMode` 独立生效。
+- 悬浮窗选项逐项点击实测：主界面 常驻显示 → 在线显示；永不显示 → 隐藏；断联时显示 → 在线隐藏；好友界面 永不显示 → 隐藏；断联时显示 → 在线隐藏；常驻显示 → 始终显示。每次点击即时写入 `settings.json` 并同步到两个 Steam 窗口，界面选中态同步刷新。
+- 旧版设置迁移：分别用旧版 `OverlayMode = FriendsOnlyAlways / Never / Always / WhenDisconnected` 的 `settings.json` 启动验证，映射结果分别为（主断联/好友常驻）、（主永不/好友永不）、（主常驻/好友常驻）、（主断联/好友断联），旧版 `HideTrayIcon=true` 在 `FriendsOnlyAlways` 下保留隐藏状态。
+- 悬浮窗外观与交互（脚本版本 4）：两个窗口内均注入单色闪电 SVG；读取 Shadow DOM 计算样式确认 `box-shadow` / `filter` / `text-shadow` 均为 `none`；左键点击触发回连请求；右键点击弹出与托盘共用的菜单，菜单含「构建版本：1003」。菜单第二项状态行同时显示两个窗口的悬浮窗模式与注入状态（如「主界面 断联时显示 ✓ · 好友界面 常驻显示 ✓」）。
+- 悬浮窗右键菜单：在托盘图标隐藏的状态下，右键好友列表悬浮窗可正常弹出菜单；菜单被强制切到前台，点击「设置…」可成功打开设置窗口（修复了后台进程弹出菜单被 Steam 抢焦点导致无法点击的问题）。
+- 隐藏托盘图标（1003 新规则）：只要主界面或好友界面**至少一个**悬浮窗为「常驻显示」就允许开启。实测默认好友界面常驻时开启写入 `HideTrayIcon=true`；主界面常驻 + 好友界面断联时显示时同样可开启并保持；两个都非「常驻显示」时点击开关无效，若隐藏中把最后一个常驻窗口改为非「常驻显示」则自动写回 `HideTrayIcon=false`、日志记录“两个悬浮窗均未常驻显示，已自动取消隐藏托盘图标”并恢复托盘图标。
+- 图标风格：设置页 4 张预览卡片（经典八木天线 / 极简闪电 / 霓虹链环 / 信号电波）均可点击并即时保存；`settings.json` 的 `TrayIconStyle` 写入 `Signal` 等值后托盘图标即时刷新；`docs/tray-states.png` 为 4 风格 × 4 状态预览；`assets/app.ico` 已用经典八木天线重新生成（16/20/24/32/40/48/64/128/256 多尺寸），设置窗口标题栏图标、页头图标与默认托盘图标均使用该经典图标。
+- 构建版本：界面显示均为 1003——设置窗口标题「SteamRelink 设置 · 构建版本 1003」、页脚「构建版本 1003」、托盘/悬浮窗右键菜单「构建版本：1003」、exe 文件版本 `1.0.1003.0`；1003 时已更新对应截图（本次交付已重拍为 1004 版本）。
+- EXE 图标（`dist\SteamRelink.exe`）：枚举 PE 图标资源确认包含 16/20/24/32/40/48/64/128/256 共 9 个尺寸，且每个帧与 `standalone\assets\app.ico` 逐字节一致；256px 帧为经典八木天线；`Shell` 读取的 exe 图标已刷新为八木天线，并在发布后调用 Shell 通知刷新图标缓存。
+- 断联自动回连：`SteamClient.User.GoOffline()` 模拟断联 → 两窗口出现琥珀色悬浮窗 → 约 2 秒后自动尝试 → 恢复在线后两窗口隐藏（或按所选模式同步）。观察到一次恢复约 13 秒时先报超时失败、下一轮轮询随即 Connected 的边界情形（12 秒阈值未改动）。
+- 设置与通知：开机启动写入/删除 `HKCU\Run\SteamRelink`、自动回连与周期、主界面/好友界面悬浮窗模式、隐藏托盘联动、图标风格、总通知与 5 个分项通知均逐项点击验证并写入 `settings.json`；关闭总通知后子开关禁用且保持原值。
+- 启动确认流程：Steam 已带调试参数在线时不弹窗；Steam 运行但无调试端口弹出「需要重启 Steam」（默认“否”）；Steam 未运行弹出「启动 Steam」（默认“否”）；选“是”后才执行启动/重启。
+- 单实例：再次运行 exe 不启动第二进程，会唤出设置窗口；托盘菜单「退出 SteamRelink」实测正常退出并清理悬浮窗 DOM。
+- 自动回连失败尝试分支（连续失败按周期重试）未在真实断网环境验证，仅做了逻辑审查；离线状态用 `GoOffline` 模拟，与真实断线共用同一套客户端状态机。
+- “Steam 启动集成”的启用/撤销仍只通过只读预览验证发现逻辑，未在测试中修改本机 Steam 启动项与快捷方式；实际写入由用户点击“启用…”并确认后执行。

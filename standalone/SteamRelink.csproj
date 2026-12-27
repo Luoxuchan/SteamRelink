@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>SteamRelink</AssemblyName>
+    <RootNamespace>SteamRelink</RootNamespace>
+    <ApplicationIcon>assets\app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationVisualStyles>true</ApplicationVisualStyles>
+    <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
+    <Version>1.0.1005</Version>
+    <FileVersion>1.0.1005.0</FileVersion>
+    <AssemblyVersion>1.0.1005.0</AssemblyVersion>
+    <InformationalVersion>1.0.1005</InformationalVersion>
+    <Product>SteamRelink</Product>
+    <AssemblyTitle>SteamRelink</AssemblyTitle>
+    <Company>Luoxuchan</Company>
+    <Authors>Luoxuchan</Authors>
+    <Description>Steam 无重启回连工具（独立版）</Description>
+    <Copyright>Copyright (c) 2026 Luoxuchan</Copyright>
+    <RepositoryUrl>https://github.com/Luoxuchan/SteamRelink</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="assets\app.ico" />
+    <EmbeddedResource Include="..\LICENSE" Link="LICENSE.txt" LogicalName="SteamRelink.LICENSE.txt" />
+    <EmbeddedResource Include="..\THIRD-PARTY-NOTICES.txt" Link="THIRD-PARTY-NOTICES.txt" LogicalName="SteamRelink.THIRD-PARTY-NOTICES.txt" />
+  </ItemGroup>
+
+</Project>
