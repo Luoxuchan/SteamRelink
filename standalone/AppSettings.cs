@@ -57,6 +57,9 @@ internal sealed class AppSettings
     /// <summary>Whether the user clicked "不再提醒" on the top Steam startup-integration banner.</summary>
     public bool DismissIntegrationBanner { get; set; } = false;
 
+    /// <summary>Release tag (e.g. v1.0.1012) for which the user clicked "不再提醒此版本" on the update banner.</summary>
+    public string DismissedUpdateVersion { get; set; } = "";
+
     public static IReadOnlyList<int> PeriodOptions { get; } = new[] { 15, 30, 60, 120, 300 };
 
     public static string FilePath => Path.Combine(AppLog.LogDirectory, "settings.json");

@@ -13,6 +13,11 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // Self-update helper mode runs from the freshly downloaded binary and replaces the target EXE.
+        // Must run BEFORE single-instance mutex and normal startup tasks.
+        if (args.Any(a => a.Equals("--apply-update", StringComparison.OrdinalIgnoreCase)))
+            return UpdateService.RunApplyUpdateMode(args);
+
         var port = CdpClient.DefaultPort;
         var startInTray = false;
         string? consoleMode = null;
@@ -21,6 +26,9 @@ internal static class Program
         {
             switch (args[i].ToLowerInvariant())
             {
+                case "--check-update":
+                    consoleMode = "check-update";
+                    break;
                 case "--port":
                     if (i + 1 < args.Length && int.TryParse(args[++i], out var parsedPort) && parsedPort is > 0 and < 65536)
                         port = parsedPort;
@@ -93,6 +101,7 @@ internal static class Program
                     Write("  SteamRelink.exe --reconnect     立即执行一次重新连接（退出码 0 成功）");
                     Write("  SteamRelink.exe --restart-debug 以 -cef-enable-debugging 重启 Steam 并等待就绪（会关闭运行中的游戏）");
                     Write("  SteamRelink.exe --preview-integration  仅预览启动集成会改哪些项，不写入");
+                    Write("  SteamRelink.exe --check-update  立即检查 GitHub 最新版本并输出结果");
                     Write("说明:");
                     Write("  1) 启动时会先检测 Steam：若未运行或未带 -cef-enable-debugging，会弹窗说明，明确确认后才重启/启动 Steam。");
                     Write("  2) 关闭设置窗口不会退出程序；请通过托盘右键菜单或 Steam 悬浮窗右键菜单“退出 SteamRelink”退出。");
@@ -171,6 +180,15 @@ internal static class Program
                     Write("[SteamRelink] 等待 Steam 界面就绪超时");
                     AppLog.Error("CLI --restart-debug: 等待 Steam 界面就绪超时");
                     return 1;
+                }
+
+                case "check-update":
+                {
+                    bool ok = await UpdateService.CheckAsync(force: true);
+                    string msg = $"ok={ok} state={UpdateService.State} currentBuild={UpdateService.CurrentBuild} latestTag={UpdateService.LatestTag} latestBuild={UpdateService.LatestBuild}";
+                    Write("[SteamRelink] update: " + msg);
+                    AppLog.Info("CLI --check-update: " + msg);
+                    return ok ? 0 : 1;
                 }
 
                 case "preview-integration":

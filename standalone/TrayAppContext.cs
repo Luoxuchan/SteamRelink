@@ -51,7 +51,13 @@ internal sealed class TrayAppContext : ApplicationContext
         _callback = new LocalCallbackServer();
         _callback.MenuRequested += () => Post(ShowContextMenuAtCursor);
         _service = new SteamMonitorService(port, _settings, _callback);
-        _settingsForm = new SettingsForm(_settings, OnSettingsChanged);
+        _settingsForm = new SettingsForm(_settings, OnSettingsChanged, () => Post(() => ExitApp()));
+        UpdateService.StateChanged += () => Post(() =>
+        {
+            if (!_settingsForm.IsDisposed)
+                _settingsForm.RefreshUpdateBanner();
+        });
+        UpdateService.StartBackgroundChecks();
 
         _menu = new ContextMenuStrip();
         _menu.Opening += (_, _) => RebuildMenu();
@@ -419,6 +425,7 @@ internal sealed class TrayAppContext : ApplicationContext
 
         _service.RaiseStartupNotification();
         ShowStartupIntegrationHintIfNeeded();
+        ShowSelfUpdateErrorIfAny();
     }
 
     private void ShowStartupIntegrationHintIfNeeded()
@@ -444,6 +451,30 @@ internal sealed class TrayAppContext : ApplicationContext
         catch (Exception ex)
         {
             AppLog.Warn("启动集成提醒检查失败：" + ex.Message);
+        }
+    }
+
+    private void ShowSelfUpdateErrorIfAny()
+    {
+        try
+        {
+            string errFile = Path.Combine(AppLog.LogDirectory, "update-replace-error.txt");
+            if (!File.Exists(errFile))
+                return;
+            string detail = File.ReadAllText(errFile).Trim();
+            File.Delete(errFile);
+            AppLog.Warn("上次一键更新文件替换未成功：" + detail);
+            ToastNotifier.Show(
+                "自动更新未能完成替换",
+                "已保留当前版本并正常启动。点击此处手动下载最新版更新。",
+                _settings.TrayIconStyle,
+                Color.FromArgb(229, 165, 10),
+                onClick: () => Post(UpdateService.OpenManualDownloadPage),
+                iconAccent: Color.FromArgb(229, 165, 10));
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("读取自更新错误标记失败：" + ex.Message);
         }
     }
 

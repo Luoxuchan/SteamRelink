@@ -10,6 +10,7 @@ internal sealed class SettingsForm : Form
     private const int BannerSlotHeight = 80;
     private const int BodyTop = HeaderHeight;
     private const int ContentHeight = 962;
+    private const int ContentLogicalWidth = 486;
     private const int WmMouseWheel = 0x020A;
     private const int WhMouseLl = 14;
     private const int WsExComposited = 0x02000000;
@@ -109,10 +110,22 @@ internal sealed class SettingsForm : Form
     private readonly Button _bannerBtnDismiss = new();
     private bool _bannerDismissedInSession;
 
-    public SettingsForm(AppSettings settings, Action onChanged)
+    private readonly BufferedPanel _updateBannerHost = new();
+    private readonly AccentBannerPanel _updateBannerCard = new();
+    private readonly Label _updBannerTitle = new();
+    private readonly Label _updBannerSub = new();
+    private readonly Button _updBtnUpdate = new();
+    private readonly Button _updBtnDismiss = new();
+
+    private readonly List<Control> _bodyControls = new();
+    private readonly Dictionary<Control, Rectangle> _baseBodyBounds = new();
+    private readonly Action? _onRequestExitForUpdate;
+
+    public SettingsForm(AppSettings settings, Action onChanged, Action? onRequestExitForUpdate = null)
     {
         _settings = settings;
         _onChanged = onChanged;
+        _onRequestExitForUpdate = onRequestExitForUpdate;
         _iconBitmap = IconFactory.CreateBitmap(32, IconFactory.SteamBlue, TrayIconStyle.Classic);
 
         Text = "SteamRelink 设置 · 构建版本 " + BuildInfo.BuildNumber;
@@ -131,7 +144,9 @@ internal sealed class SettingsForm : Form
         BuildUi();
         LoadUiFromSettings();
         RecordLogicalLayout();
+        UpdateService.StateChanged += OnUpdateServiceStateChanged;
         RefreshIntegrationBanner(reposition: true);
+        RefreshUpdateBanner(reposition: true);
         ApplyDpiScale(DeviceDpi / 96f);
         _scrollTimer.Tick += OnScrollTimerTick;
         RefreshScrollLayout();
@@ -140,7 +155,9 @@ internal sealed class SettingsForm : Form
         {
             RefreshIntegrationStatus();
             RefreshIntegrationBanner(reposition: true);
+            RefreshUpdateBanner(reposition: true);
             RefreshScrollLayout();
+            UpdateService.RequestCheckOnSettingsOpen();
             Activate();
         };
     }
@@ -206,9 +223,9 @@ internal sealed class SettingsForm : Form
         _viewport.Controls.Add(_content);
         Controls.Add(_viewport);
 
-        // ---- fixed top banner: enable Steam startup integration ----
-        _integrationBannerHost.Location = new Point(0, HeaderHeight);
-        _integrationBannerHost.Size = new Size(_baseClientSize.Width, BannerSlotHeight);
+        // ---- in-content top banners (scroll with page): integration banner above, update banner below ----
+        _integrationBannerHost.Location = new Point(0, 0);
+        _integrationBannerHost.Size = new Size(ContentLogicalWidth, BannerSlotHeight);
         _integrationBannerHost.BackColor = BgDark;
         _integrationBannerHost.Visible = false;
         _integrationBannerHost.TabStop = false;
@@ -254,8 +271,60 @@ internal sealed class SettingsForm : Form
         _integrationBannerCard.Controls.Add(_bannerBtnEnable);
         _integrationBannerCard.Controls.Add(_bannerBtnDismiss);
         _integrationBannerHost.Controls.Add(_integrationBannerCard);
-        Controls.Add(_integrationBannerHost);
-        _integrationBannerHost.BringToFront();
+        _content.Controls.Add(_integrationBannerHost);
+
+        // ---- update banner (directly below integration banner, also inside scroll content) ----
+        _updateBannerHost.Location = new Point(0, BannerSlotHeight);
+        _updateBannerHost.Size = new Size(ContentLogicalWidth, BannerSlotHeight);
+        _updateBannerHost.BackColor = BgDark;
+        _updateBannerHost.Visible = false;
+        _updateBannerHost.TabStop = false;
+
+        _updateBannerCard.Location = new Point(14, 3);
+        _updateBannerCard.Size = new Size(464, 74);
+        _updateBannerCard.TabStop = false;
+
+        _updBannerTitle.AutoSize = false;
+        _updBannerTitle.AutoEllipsis = true;
+        _updBannerTitle.Text = "发现新版本";
+        _updBannerTitle.Location = new Point(14, 8);
+        _updBannerTitle.Size = new Size(240, 22);
+        _updBannerTitle.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+        _updBannerTitle.ForeColor = Color.FromArgb(220, 239, 255);
+        _updBannerTitle.BackColor = Color.Transparent;
+
+        _updBannerSub.AutoSize = false;
+        _updBannerSub.AutoEllipsis = true;
+        _updBannerSub.Location = new Point(14, 38);
+        _updBannerSub.Size = new Size(246, 22);
+        _updBannerSub.Font = new Font("Microsoft YaHei UI", 8.5f);
+        _updBannerSub.ForeColor = Color.FromArgb(196, 222, 240);
+        _updBannerSub.BackColor = Color.Transparent;
+
+        StyleSmallButton(_updBtnUpdate, UpdateService.UpdateButtonIdleText, new Point(266, 23), new Size(68, 28));
+        _updBtnUpdate.BackColor = Accent;
+        _updBtnUpdate.ForeColor = AccentInk;
+        _updBtnUpdate.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+        _updBtnUpdate.FlatAppearance.MouseOverBackColor = Color.FromArgb(132, 206, 248);
+        _updBtnUpdate.FlatAppearance.MouseDownBackColor = Color.FromArgb(84, 166, 214);
+        _updBtnUpdate.Click += OnUpdateButtonClickAsync;
+
+        StyleSmallButton(_updBtnDismiss, "不再提醒此版本", new Point(342, 23), new Size(108, 28));
+        _updBtnDismiss.BackColor = Color.FromArgb(38, 67, 90);
+        _updBtnDismiss.ForeColor = Color.FromArgb(206, 229, 245);
+        _updBtnDismiss.Font = new Font("Microsoft YaHei UI", 8.5f);
+        _updBtnDismiss.FlatAppearance.BorderSize = 1;
+        _updBtnDismiss.FlatAppearance.BorderColor = Color.FromArgb(88, 138, 172);
+        _updBtnDismiss.FlatAppearance.MouseOverBackColor = Color.FromArgb(52, 88, 116);
+        _updBtnDismiss.FlatAppearance.MouseDownBackColor = Color.FromArgb(30, 54, 74);
+        _updBtnDismiss.Click += OnUpdateDismissClick;
+
+        _updateBannerCard.Controls.Add(_updBannerTitle);
+        _updateBannerCard.Controls.Add(_updBannerSub);
+        _updateBannerCard.Controls.Add(_updBtnUpdate);
+        _updateBannerCard.Controls.Add(_updBtnDismiss);
+        _updateBannerHost.Controls.Add(_updateBannerCard);
+        _content.Controls.Add(_updateBannerHost);
 
         int Y(int y) => y - BodyTop;
         void AddBody(Control control) => _content.Controls.Add(control);
@@ -436,6 +505,16 @@ internal sealed class SettingsForm : Form
 
         AddHint("让 Steam 启动时带上 -cef-enable-debugging（修改启动项与快捷方式）", 962);
         AddHint("启动 SteamRelink 时无需重启 Steam", 981);
+
+        // Capture base logical positions of scrollable settings controls (excluding top banners).
+        // Banner offsets are always derived from this snapshot, so repeated show/hide never drifts.
+        foreach (Control c in _content.Controls)
+        {
+            if (ReferenceEquals(c, _integrationBannerHost) || ReferenceEquals(c, _updateBannerHost))
+                continue;
+            _bodyControls.Add(c);
+            _baseBodyBounds[c] = c.Bounds;
+        }
 
         // ---- fixed footer ----
         var footer = new Panel
@@ -820,7 +899,10 @@ internal sealed class SettingsForm : Form
     protected override void Dispose(bool disposing)
     {
         if (disposing)
+        {
             UninstallMouseWheelHook();
+            UpdateService.StateChanged -= OnUpdateServiceStateChanged;
+        }
         base.Dispose(disposing);
     }
 
@@ -850,6 +932,8 @@ internal sealed class SettingsForm : Form
         _bannerDismissedInSession = false;
         RefreshFromSystem();
         RefreshIntegrationBanner(reposition: true);
+        RefreshUpdateBanner(reposition: true);
+        UpdateService.RequestCheckOnSettingsOpen();
         _scrollTimer.Stop();
         _scrollFraction = 0;
         _scrollTarget = 0;
@@ -1162,25 +1246,154 @@ internal sealed class SettingsForm : Form
     private void SetIntegrationBannerVisible(bool show, bool reposition = true)
     {
         _integrationBannerHost.Visible = show;
-
-        int top = HeaderHeight + (show ? BannerSlotHeight : 0);
-        int vpHeight = _baseClientSize.Height - HeaderHeight - FooterHeight - (show ? BannerSlotHeight : 0);
-        var hostLogical = new Rectangle(0, HeaderHeight, _baseClientSize.Width, BannerSlotHeight);
-        var vpLogical = new Rectangle(0, top, 486, vpHeight);
-        var sbLogical = new Rectangle(486, top + 4, 10, Math.Max(40, vpHeight - 8));
-
-        float scale = _currentScale > 0 ? _currentScale : 1f;
-        ApplyLogicalRect(_integrationBannerHost, hostLogical, scale);
-        ApplyLogicalRect(_viewport, vpLogical, scale);
-        ApplyLogicalRect(_scrollBar, sbLogical, scale);
-
-        _integrationBannerHost.BringToFront();
-        _scrollBar.BringToFront();
-
-        if (reposition)
-            RefreshScrollLayout();
-        _viewport.Invalidate();
+        ApplyBannerLayout();
         _integrationBannerHost.Invalidate(true);
+    }
+
+    /// <summary>
+    /// Stacks integration banner at content top (y=0), update banner directly below it, shifts
+    /// settings body controls by the visible banner slots and grows content height accordingly.
+    /// Viewport and scrollbar stay fixed at full body height (both banners scroll with content).
+    /// </summary>
+    private void ApplyBannerLayout()
+    {
+        int integH = _integrationBannerHost.Visible ? BannerSlotHeight : 0;
+        int updH = _updateBannerHost.Visible ? BannerSlotHeight : 0;
+        int bodyOffset = integH + updH;
+        int vpLogicalHeight = _baseClientSize.Height - HeaderHeight - FooterHeight;
+        float scale = _currentScale > 0 ? _currentScale : 1f;
+
+        ApplyLogicalRect(_integrationBannerHost, new Rectangle(0, 0, ContentLogicalWidth, BannerSlotHeight), scale);
+        ApplyLogicalRect(_updateBannerHost, new Rectangle(0, integH, ContentLogicalWidth, BannerSlotHeight), scale);
+
+        foreach (var ctrl in _bodyControls)
+        {
+            if (!_baseBodyBounds.TryGetValue(ctrl, out var b))
+                continue;
+            ApplyLogicalRect(ctrl, new Rectangle(b.X, b.Y + bodyOffset, b.Width, b.Height), scale);
+        }
+
+        ApplyLogicalRect(_content, new Rectangle(0, 0, ContentLogicalWidth, ContentHeight + bodyOffset), scale);
+        ApplyLogicalRect(_viewport, new Rectangle(0, HeaderHeight, ContentLogicalWidth, vpLogicalHeight), scale);
+        ApplyLogicalRect(_scrollBar, new Rectangle(ContentLogicalWidth, HeaderHeight + 4, 10, Math.Max(40, vpLogicalHeight - 8)), scale);
+
+        _scrollFraction = Math.Clamp(_scrollFraction, 0.0, 1.0);
+        _scrollTarget = Math.Clamp(_scrollTarget, 0.0, 1.0);
+        RefreshScrollLayout();
+        _viewport.Invalidate();
+        _content.Invalidate(true);
+    }
+
+    // ---------- update banner --------------------
+
+    public void RefreshUpdateBanner() => RefreshUpdateBanner(reposition: true);
+
+    private void RefreshUpdateBanner(bool reposition = true) =>
+        SetUpdateBannerVisible(UpdateService.ShouldShowBanner(_settings));
+
+    private void SetUpdateBannerVisible(bool show)
+    {
+        _updateBannerHost.Visible = show;
+        if (show)
+        {
+            string tag = UpdateService.LatestTag;
+            _updBannerTitle.Text = UpdateService.State == UpdateCheckState.Downloading
+                ? $"正在更新到 {tag}"
+                : $"发现新版本 {tag}";
+
+            if (UpdateService.State == UpdateCheckState.Downloading)
+            {
+                _updBannerSub.Text = "正在下载更新包并校验，完成后将自动重启…";
+                _updBannerSub.ForeColor = Color.FromArgb(196, 222, 240);
+                _updBtnUpdate.Text = UpdateService.UpdateButtonIdleText;
+                _updBtnUpdate.Enabled = false;
+                _updBtnDismiss.Enabled = false;
+            }
+            else if (UpdateService.State == UpdateCheckState.Failed)
+            {
+                _updBannerSub.Text = UpdateService.FailureSubText;
+                _updBannerSub.ForeColor = Color.FromArgb(248, 196, 110);
+                _updBtnUpdate.Text = UpdateService.UpdateButtonManualText;
+                _updBtnUpdate.Enabled = true;
+                _updBtnDismiss.Enabled = true;
+            }
+            else
+            {
+                _updBannerSub.Text = "点击一键更新自动下载并重启 SteamRelink";
+                _updBannerSub.ForeColor = Color.FromArgb(196, 222, 240);
+                _updBtnUpdate.Text = UpdateService.UpdateButtonIdleText;
+                _updBtnUpdate.Enabled = true;
+                _updBtnDismiss.Enabled = true;
+            }
+        }
+
+        ApplyBannerLayout();
+        _updateBannerHost.Invalidate(true);
+    }
+
+    private void OnUpdateServiceStateChanged()
+    {
+        if (IsDisposed)
+            return;
+        try
+        {
+            if (InvokeRequired)
+                BeginInvoke(() => { if (!IsDisposed) RefreshUpdateBanner(); });
+            else
+                RefreshUpdateBanner();
+        }
+        catch
+        {
+            // Ignore handle/teardown races.
+        }
+    }
+
+    private async void OnUpdateButtonClickAsync(object? sender, EventArgs e)
+    {
+        // Failure state: [手动更新] opens the latest release page in browser.
+        if (UpdateService.State == UpdateCheckState.Failed)
+        {
+            UpdateService.OpenManualDownloadPage();
+            return;
+        }
+        if (UpdateService.State == UpdateCheckState.Downloading)
+            return;
+
+        _updBtnUpdate.Enabled = false;
+        try
+        {
+            bool startedOrOk = await UpdateService.DownloadAndApplyAsync(() =>
+            {
+                try
+                {
+                    if (IsDisposed) return;
+                    if (InvokeRequired) BeginInvoke(() => _onRequestExitForUpdate?.Invoke());
+                    else _onRequestExitForUpdate?.Invoke();
+                }
+                catch (Exception ex) { AppLog.Warn("自更新请求退出异常：" + ex.Message); }
+            });
+            AppLog.Info("一键更新触发结果：startedOrOk=" + startedOrOk + " 当前状态=" + UpdateService.State);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("一键更新按钮处理异常：" + ex.Message);
+        }
+        finally
+        {
+            if (!IsDisposed && UpdateService.State != UpdateCheckState.Downloading)
+                RefreshUpdateBanner();
+        }
+    }
+
+    private void OnUpdateDismissClick(object? sender, EventArgs e)
+    {
+        string dismissedTag = UpdateService.LatestTag;
+        if (string.IsNullOrWhiteSpace(dismissedTag))
+            return;
+        _settings.DismissedUpdateVersion = dismissedTag;
+        _settings.Save();
+        AppLog.Info($"用户点击更新横幅“不再提醒此版本”：{dismissedTag}（不影响未来新版本提醒）");
+        SetUpdateBannerVisible(false);
     }
 
     private void ApplyLogicalRect(Control control, Rectangle logical, float scale)
@@ -1261,6 +1474,30 @@ internal sealed class SettingsForm : Form
         public BufferedPanel()
         {
             DoubleBuffered = true;
+        }
+    }
+
+    private sealed class AccentBannerPanel : Panel
+    {
+        private static readonly Color BaseColor = Color.FromArgb(27, 40, 56);
+
+        public AccentBannerPanel()
+        {
+            DoubleBuffered = true;
+            BackColor = BaseColor;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var baseBrush = new SolidBrush(BaseColor))
+                g.FillRectangle(baseBrush, 0, 0, Width, Height);
+            using (var fill = new SolidBrush(Color.FromArgb(34, 102, 192, 244)))
+                g.FillRectangle(fill, 0, 0, Width, Height);
+            using (var borderPen = new Pen(Color.FromArgb(88, 166, 220), 1.5f))
+                g.DrawRectangle(borderPen, 1, 1, Width - 3, Height - 3);
         }
     }
 
