@@ -47,6 +47,7 @@ internal sealed class TrayAppContext : ApplicationContext
         _ = _invoker.Handle; // Force handle creation so background events can marshal to the UI thread.
 
         _settings = AppSettings.Load();
+        _ = Task.Run(AutoStartManager.MigrateLegacyRunToTaskIfNeeded);
         _callback = new LocalCallbackServer();
         _callback.MenuRequested += () => Post(ShowContextMenuAtCursor);
         _service = new SteamMonitorService(port, _settings, _callback);
@@ -208,17 +209,17 @@ internal sealed class TrayAppContext : ApplicationContext
     {
         if (_exited)
             return;
-        if (_settings.HideTrayIcon || !_tray.Visible)
-        {
-            AppLog.Info($"托盘图标已隐藏，跳过通知：{title} · {message}");
-            return;
-        }
         try
         {
-            _tray.BalloonTipTitle = title;
-            _tray.BalloonTipText = message;
-            _tray.BalloonTipIcon = icon;
-            _tray.ShowBalloonTip(4000);
+            // Use our own icon-accurate toast (draws the user's selected tray icon style directly,
+            // bypassing Windows' cached old exe icon) and still notify when the tray icon is hidden.
+            var barColor = icon switch
+            {
+                ToolTipIcon.Error => IconFactory.StateRed,
+                ToolTipIcon.Warning => IconFactory.StateAmber,
+                _ => IconFactory.SteamBlue,
+            };
+            ToastNotifier.Show(title, message, _settings.TrayIconStyle, barColor);
         }
         catch
         {

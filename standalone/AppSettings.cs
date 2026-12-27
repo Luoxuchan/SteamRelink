@@ -54,6 +54,9 @@ internal sealed class AppSettings
     public bool NotifyOnAutoReconnectFailure { get; set; } = false;
     public bool NotifyOnManualReconnectResult { get; set; } = true;
 
+    /// <summary>Whether the user clicked "不再提醒" on the top Steam startup-integration banner.</summary>
+    public bool DismissIntegrationBanner { get; set; } = false;
+
     public static IReadOnlyList<int> PeriodOptions { get; } = new[] { 15, 30, 60, 120, 300 };
 
     public static string FilePath => Path.Combine(AppLog.LogDirectory, "settings.json");

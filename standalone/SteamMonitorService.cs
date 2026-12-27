@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Windows.Forms;
 
 namespace SteamRelink;
@@ -73,7 +75,7 @@ internal sealed class SteamMonitorService : IDisposable
 
     private static readonly TimeSpan DisconnectDebounce = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan AttemptTimeout = TimeSpan.FromSeconds(12);
-    private static readonly TimeSpan ProxyRepairAttemptTimeout = TimeSpan.FromSeconds(26);
+    private static readonly TimeSpan ProxyRepairAttemptTimeout = TimeSpan.FromSeconds(14);
     private static readonly TimeSpan NoSteamGrace = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan SteamUptimeGrace = TimeSpan.FromSeconds(12);
 
@@ -98,6 +100,8 @@ internal sealed class SteamMonitorService : IDisposable
     private bool _pendingAutoProxyRepair;
     private bool _pendingManualProxyRepair;
     private string? _proxyRepairDoneKey;
+    private bool? _prevProxyEnabled;
+    private long _proxyOffEpoch;
     private int _autoFailCount;
     private string? _lastReconnectText;
     private bool _steamActionInProgress;
@@ -286,6 +290,18 @@ internal sealed class SteamMonitorService : IDisposable
             conn = await CdpClient.GetConnectionStatusAsync(_port, ct).ConfigureAwait(false);
 
         var now = DateTime.UtcNow;
+        var systemProxyOn = ProxyRepairService.IsSystemProxyEnabled();
+        if (_prevProxyEnabled is true && !systemProxyOn)
+        {
+            _proxyOffEpoch++;
+            _autoFailCount = 0;
+            _proxyRepairDoneKey = null;
+            AppLog.Info($"检测到系统代理关闭跳变（直连周期 #{_proxyOffEpoch}）：优先立即尝试回连，不沿用旧失败退避");
+            if (_settings.AutoReconnect && _pendingAutoStart is null && _pendingManualStart is null)
+                _nextAutoStart = now;
+        }
+        _prevProxyEnabled = systemProxyOn;
+
         SteamLinkState baseState;
         var debugReady = false;
 
@@ -375,13 +391,13 @@ internal sealed class SteamMonitorService : IDisposable
                 var period = _settings.NormalizedPeriod();
                 _lastReconnectText = $"{DateTime.Now:HH:mm} 自动重连失败";
                 AppLog.Warn($"自动回连失败（第 {_autoFailCount} 次尝试），将在 {period} 秒后重试");
+                var retrySeconds = Math.Min(60, Math.Max(period, 22) + Math.Min(Math.Max(_autoFailCount - 1, 0), 4) * 10);
                 var failureDetail = attemptedProxyRepair
-                    ? $"已尝试刷新直连代理缓存并重连，但第 {_autoFailCount} 次自动重连后 Steam 仍未恢复连接，将在 {AppSettings.PeriodLabel(period)}后重试。"
-                    : $"第 {_autoFailCount} 次自动重连后 Steam 仍未恢复连接，将在 {AppSettings.PeriodLabel(period)}后重试。";
+                    ? $"已尝试刷新直连代理缓存并重连，第 {_autoFailCount} 次自动重连后仍未恢复，将在 {retrySeconds} 秒后重试。"
+                    : $"第 {_autoFailCount} 次自动重连后仍未恢复，将在 {retrySeconds} 秒后重试（避免频繁重试耗尽 Connect Tokens）。";
                 Notify(NotifyKind.AutoReconnectFailed, "自动重连失败", failureDetail, error: true);
-                _nextAutoStart = autoStarted + TimeSpan.FromSeconds(period);
-                if (_nextAutoStart < now.AddSeconds(1))
-                    _nextAutoStart = now.AddSeconds(1);
+                AppLog.Info($"自动回连退避：{retrySeconds} 秒后第 {_autoFailCount + 1} 次尝试");
+                _nextAutoStart = now.AddSeconds(retrySeconds);
             }
 
             if (_pendingManualStart is DateTime manualStarted && now - manualStarted >= (_pendingManualProxyRepair ? ProxyRepairAttemptTimeout : AttemptTimeout))
@@ -500,13 +516,12 @@ internal sealed class SteamMonitorService : IDisposable
             if (proxyState.IsDirectMode)
             {
                 var key = BuildProxyRepairKey(proxyState);
-                if (!string.Equals(_proxyRepairDoneKey, key, StringComparison.Ordinal))
+                if (!string.Equals(_proxyRepairDoneKey, key, StringComparison.Ordinal) || ProxyRepairService.HasRecentStaleProxyEvidence())
                 {
-                    proxyRepair = await ProxyRepairService.TryRepairAsync(_port, requireStaleProxyEvidence: false, ct).ConfigureAwait(false);
+                    proxyRepair = await ProxyRepairService.TryRepairAsync(_port, requireStaleProxyEvidence: false, ct, forceAfterProxySwitch: true).ConfigureAwait(false);
                     if (proxyRepair.Repaired)
                     {
                         _proxyRepairDoneKey = key;
-                        TrackProxyRepairBackground(proxyRepair.BackgroundCompletion, key);
                     }
                     else if (proxyRepair.Attempted)
                         AppLog.Warn("手动重连：直连代理缓存刷新未成功：" + proxyRepair.Message);
@@ -590,11 +605,11 @@ internal sealed class SteamMonitorService : IDisposable
                 var key = BuildProxyRepairKey(proxyState);
                 if (!string.Equals(_proxyRepairDoneKey, key, StringComparison.Ordinal))
                 {
-                    proxyRepair = await ProxyRepairService.TryRepairAsync(_port, requireStaleProxyEvidence: true, ct).ConfigureAwait(false);
+                    var justSwitchedOff = _proxyOffEpoch > 0;
+                    proxyRepair = await ProxyRepairService.TryRepairAsync(_port, requireStaleProxyEvidence: true, ct, forceAfterProxySwitch: justSwitchedOff).ConfigureAwait(false);
                     if (proxyRepair.Repaired)
                     {
                         _proxyRepairDoneKey = key;
-                        TrackProxyRepairBackground(proxyRepair.BackgroundCompletion, key);
                     }
                     else if (proxyRepair.Attempted)
                         AppLog.Warn("自动回连：直连代理缓存刷新未成功：" + proxyRepair.Message);
@@ -617,8 +632,19 @@ internal sealed class SteamMonitorService : IDisposable
             AppLog.Info("自动回连：已刷新 Steam 直连代理缓存");
         }
 
-        // The timeout starts after the optional proxy refresh so its suspend/resume round-trip
-        // does not eat into the time Steam gets to reconnect.
+        // Respect Steam's own reconnect scheduling / Connect Token cooldowns: if Steam is already
+        // counting down a reconnect timer, firing User.Reconnect() again just burns Connect Tokens
+        // and extends the multi-minute cooldown. Wait out the cooldown instead.
+        var nativeCooldown = TryGetNativeReconnectCooldownSeconds();
+        if (nativeCooldown > 4)
+        {
+            var waitSec = Math.Clamp(nativeCooldown + 2, 6, 45);
+            AppLog.Info($"原生重连冷却中（剩余约 {nativeCooldown:F0} 秒），本轮不重复调用 User.Reconnect 以保护 Connect Tokens，{waitSec:F0} 秒后再检查");
+            _pendingAutoStart = null;
+            _nextAutoStart = DateTime.UtcNow.AddSeconds(waitSec);
+            return;
+        }
+
         _pendingAutoStart = DateTime.UtcNow;
         try
         {
@@ -684,33 +710,70 @@ internal sealed class SteamMonitorService : IDisposable
         _autoFailCount = 0;
     }
 
-    private static string BuildProxyRepairKey(ProxySystemState state) =>
-        SteamDiscovery.GetSteamProcessIdentity() + "|" + (state.ProxyServer ?? string.Empty);
+    private string BuildProxyRepairKey(ProxySystemState state) =>
+        SteamDiscovery.GetSteamProcessIdentity() + "|" + _proxyOffEpoch + "|" + (state.ProxyServer ?? string.Empty);
 
-    // The proxy repair may keep a short-lived probe-proxy window open in the background while
-    // waiting for Steam's content/download client to retry. If that background refresh could not
-    // confirm a direct connection, clear the per-epoch guard so the next reconnect can retry.
-    private void TrackProxyRepairBackground(Task<bool>? completion, string key)
+    /// <summary>
+    /// Reads Steam's connection_log tail for active reconnect-schedule or Connect Token cooldown
+    /// lines and returns remaining seconds (0 when not cooling down).
+    /// </summary>
+    private static double TryGetNativeReconnectCooldownSeconds()
     {
-        if (completion is null)
-            return;
-        _ = completion.ContinueWith(t =>
+        try
         {
-            var confirmed = t.Status == TaskStatus.RanToCompletion && t.Result;
-            if (confirmed)
-            {
-                AppLog.Info("代理缓存修复：后台已确认 Steam 内容下载器切换为直连");
-            }
-            else
-            {
-                AppLog.Warn("代理缓存修复：后台未能确认 Steam 内容下载器切换为直连，已允许下次重连再次尝试");
-                if (string.Equals(_proxyRepairDoneKey, key, StringComparison.Ordinal))
-                    _proxyRepairDoneKey = null;
-            }
-        }, TaskScheduler.Default);
-    }
+            var exe = SteamDiscovery.FindSteamExe();
+            if (string.IsNullOrEmpty(exe))
+                return 0;
+            var logPath = Path.Combine(Path.GetDirectoryName(exe) ?? string.Empty, "logs", "connection_log.txt");
+            if (!File.Exists(logPath))
+                return 0;
 
-    // ---------- snapshot / notifications ----------
+            string text;
+            using (var fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                var len = fs.Length;
+                var readLen = (int)Math.Min(len, 32000);
+                fs.Seek(len - readLen, SeekOrigin.Begin);
+                using var sr = new StreamReader(fs, Encoding.UTF8);
+                text = sr.ReadToEnd();
+            }
+
+            var best = 0.0;
+            var nowLocal = DateTime.Now;
+            foreach (var rawLine in text.Split('\n'))
+            {
+                var line = rawLine.TrimEnd('\r');
+                if (line.Length < 24 || line[0] != '[')
+                    continue;
+                var close = line.IndexOf(']');
+                if (close < 2 || !DateTime.TryParse(line.Substring(1, close - 1), CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var ts))
+                    continue;
+                var ageSec = (nowLocal - ts).TotalSeconds;
+                if (ageSec < -5 || ageSec > 900)
+                    continue;
+
+                foreach (var phrase in new[] { "reconnection is already scheduled in ", "No Connect Tokens left available, waiting " })
+                {
+                    var idx = line.IndexOf(phrase, StringComparison.Ordinal);
+                    if (idx < 0)
+                        continue;
+                    var rest = line.Substring(idx + phrase.Length);
+                    var end = rest.IndexOf(' ');
+                    if (end > 0 && double.TryParse(rest.Substring(0, end), NumberStyles.Float, CultureInfo.InvariantCulture, out var totalSec))
+                    {
+                        var remaining = totalSec - ageSec;
+                        if (remaining > best)
+                            best = remaining;
+                    }
+                }
+            }
+            return best;
+        }
+        catch
+        {
+            return 0;
+        }
+    }
 
     private MonitorSnapshot BuildSnapshot(SteamLinkState state, bool debugReady, bool mainInjected, bool friendsInjected) => new()
     {

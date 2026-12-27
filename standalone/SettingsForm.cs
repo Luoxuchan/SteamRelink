@@ -7,6 +7,7 @@ internal sealed class SettingsForm : Form
 {
     private const int HeaderHeight = 56;
     private const int FooterHeight = 56;
+    private const int BannerSlotHeight = 80;
     private const int BodyTop = HeaderHeight;
     private const int ContentHeight = 944;
     private const int WmMouseWheel = 0x020A;
@@ -100,6 +101,13 @@ internal sealed class SettingsForm : Form
     private readonly Button _btnIntegrationApply = new();
     private readonly Button _btnIntegrationRevert = new();
 
+    private readonly BufferedPanel _integrationBannerHost = new();
+    private readonly IntegrationBannerPanel _integrationBannerCard = new();
+    private readonly Label _bannerTitle = new();
+    private readonly Label _bannerSub = new();
+    private readonly Button _bannerBtnEnable = new();
+    private readonly Button _bannerBtnDismiss = new();
+
     public SettingsForm(AppSettings settings, Action onChanged)
     {
         _settings = settings;
@@ -122,6 +130,7 @@ internal sealed class SettingsForm : Form
         BuildUi();
         LoadUiFromSettings();
         RecordLogicalLayout();
+        RefreshIntegrationBanner(reposition: true);
         ApplyDpiScale(DeviceDpi / 96f);
         _scrollTimer.Tick += OnScrollTimerTick;
         RefreshScrollLayout();
@@ -129,6 +138,7 @@ internal sealed class SettingsForm : Form
         Shown += (_, _) =>
         {
             RefreshIntegrationStatus();
+            RefreshIntegrationBanner(reposition: true);
             RefreshScrollLayout();
             Activate();
         };
@@ -194,6 +204,57 @@ internal sealed class SettingsForm : Form
         _content.BackColor = BgDark;
         _viewport.Controls.Add(_content);
         Controls.Add(_viewport);
+
+        // ---- fixed top banner: enable Steam startup integration ----
+        _integrationBannerHost.Location = new Point(0, HeaderHeight);
+        _integrationBannerHost.Size = new Size(_baseClientSize.Width, BannerSlotHeight);
+        _integrationBannerHost.BackColor = BgDark;
+        _integrationBannerHost.Visible = false;
+        _integrationBannerHost.TabStop = false;
+
+        _integrationBannerCard.Location = new Point(14, 3);
+        _integrationBannerCard.Size = new Size(464, 74);
+        _integrationBannerCard.TabStop = false;
+
+        _bannerTitle.Text = "启用 Steam 启动集成服务";
+        _bannerTitle.AutoSize = true;
+        _bannerTitle.Location = new Point(14, 8);
+        _bannerTitle.Font = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+        _bannerTitle.ForeColor = Color.FromArgb(255, 246, 214);
+        _bannerTitle.BackColor = Color.Transparent;
+
+        _bannerSub.Text = "下次启动 SteamRelink 时无需重启 Steam";
+        _bannerSub.AutoSize = true;
+        _bannerSub.Location = new Point(14, 38);
+        _bannerSub.Font = new Font("Microsoft YaHei UI", 8.5f);
+        _bannerSub.ForeColor = Color.FromArgb(238, 228, 190);
+        _bannerSub.BackColor = Color.Transparent;
+
+        StyleSmallButton(_bannerBtnEnable, "启用", new Point(312, 23), new Size(62, 28));
+        _bannerBtnEnable.BackColor = Color.FromArgb(232, 186, 48);
+        _bannerBtnEnable.ForeColor = Color.FromArgb(28, 24, 10);
+        _bannerBtnEnable.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+        _bannerBtnEnable.FlatAppearance.MouseOverBackColor = Color.FromArgb(246, 202, 70);
+        _bannerBtnEnable.FlatAppearance.MouseDownBackColor = Color.FromArgb(214, 169, 35);
+        _bannerBtnEnable.Click += OnBannerEnableClick;
+
+        StyleSmallButton(_bannerBtnDismiss, "不再提醒", new Point(380, 23), new Size(72, 28));
+        _bannerBtnDismiss.BackColor = Color.FromArgb(86, 76, 34);
+        _bannerBtnDismiss.ForeColor = Color.FromArgb(252, 238, 188);
+        _bannerBtnDismiss.Font = new Font("Microsoft YaHei UI", 8.5f);
+        _bannerBtnDismiss.FlatAppearance.BorderSize = 1;
+        _bannerBtnDismiss.FlatAppearance.BorderColor = Color.FromArgb(176, 145, 52);
+        _bannerBtnDismiss.FlatAppearance.MouseOverBackColor = Color.FromArgb(104, 92, 42);
+        _bannerBtnDismiss.FlatAppearance.MouseDownBackColor = Color.FromArgb(74, 65, 30);
+        _bannerBtnDismiss.Click += OnBannerDismissClick;
+
+        _integrationBannerCard.Controls.Add(_bannerTitle);
+        _integrationBannerCard.Controls.Add(_bannerSub);
+        _integrationBannerCard.Controls.Add(_bannerBtnEnable);
+        _integrationBannerCard.Controls.Add(_bannerBtnDismiss);
+        _integrationBannerHost.Controls.Add(_integrationBannerCard);
+        Controls.Add(_integrationBannerHost);
+        _integrationBannerHost.BringToFront();
 
         int Y(int y) => y - BodyTop;
         void AddBody(Control control) => _content.Controls.Add(control);
@@ -1059,6 +1120,112 @@ internal sealed class SettingsForm : Form
         MessageBox.Show(this, report.Ok ? "已撤销 Steam 启动集成。" : "部分项目未能还原：\n" + string.Join("\n", report.Lines),
             "撤销 Steam 启动集成", MessageBoxButtons.OK, report.Ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         RefreshIntegrationStatus();
+        RefreshIntegrationBanner(reposition: true);
+    }
+
+    // ---------- top integration banner ----------
+
+    private bool ShouldShowIntegrationBanner()
+    {
+        if (_settings.DismissIntegrationBanner)
+            return false;
+        try
+        {
+            return !StartupIntegration.GetStatus().FullyConfigured;
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("检查启动集成横幅显示条件失败：" + ex.Message);
+            return false;
+        }
+    }
+
+    private void RefreshIntegrationBanner(bool reposition = true)
+    {
+        SetIntegrationBannerVisible(ShouldShowIntegrationBanner(), reposition);
+    }
+
+    private void SetIntegrationBannerVisible(bool show, bool reposition = true)
+    {
+        if (_settings.DismissIntegrationBanner)
+            show = false;
+
+        _integrationBannerHost.Visible = show;
+
+        int top = HeaderHeight + (show ? BannerSlotHeight : 0);
+        int vpHeight = _baseClientSize.Height - HeaderHeight - FooterHeight - (show ? BannerSlotHeight : 0);
+        var hostLogical = new Rectangle(0, HeaderHeight, _baseClientSize.Width, BannerSlotHeight);
+        var vpLogical = new Rectangle(0, top, 486, vpHeight);
+        var sbLogical = new Rectangle(486, top + 4, 10, Math.Max(40, vpHeight - 8));
+
+        float scale = _currentScale > 0 ? _currentScale : 1f;
+        ApplyLogicalRect(_integrationBannerHost, hostLogical, scale);
+        ApplyLogicalRect(_viewport, vpLogical, scale);
+        ApplyLogicalRect(_scrollBar, sbLogical, scale);
+
+        _integrationBannerHost.BringToFront();
+        _scrollBar.BringToFront();
+
+        if (reposition)
+            RefreshScrollLayout();
+        _viewport.Invalidate();
+        _integrationBannerHost.Invalidate(true);
+    }
+
+    private void ApplyLogicalRect(Control control, Rectangle logical, float scale)
+    {
+        _logicalBounds[control] = logical;
+        control.Bounds = new Rectangle(
+            (int)Math.Round(logical.X * scale),
+            (int)Math.Round(logical.Y * scale),
+            (int)Math.Round(logical.Width * scale),
+            (int)Math.Round(logical.Height * scale));
+    }
+
+    private void OnBannerEnableClick(object? sender, EventArgs e)
+    {
+        // No secondary confirmation: apply directly, then hide banner when enabled.
+        _bannerBtnEnable.Enabled = false;
+        try
+        {
+            var report = StartupIntegration.Apply();
+            foreach (var line in report.Lines)
+                AppLog.Info("顶部横幅启用启动集成：" + line);
+
+            bool enabledNow;
+            try { enabledNow = report.Ok && StartupIntegration.GetStatus().FullyConfigured; }
+            catch { enabledNow = report.Ok; }
+
+            RefreshIntegrationStatus();
+            SetIntegrationBannerVisible(!enabledNow && ShouldShowIntegrationBanner(), reposition: true);
+
+            if (enabledNow)
+            {
+                ToastNotifier.Show("已启用 Steam 启动集成", "下次启动 Steam 会自动携带调试参数，重启 SteamRelink 无需重启 Steam。", _settings.TrayIconStyle, IconFactory.StateGreen);
+            }
+            else
+            {
+                MessageBox.Show(this, string.Join("\n", report.Lines), "部分项目未能启用", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("横幅启用启动集成失败：" + ex.Message);
+            MessageBox.Show(this, "启用失败：" + ex.Message, "SteamRelink", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+        finally
+        {
+            _bannerBtnEnable.Enabled = true;
+        }
+    }
+
+    private void OnBannerDismissClick(object? sender, EventArgs e)
+    {
+        _settings.DismissIntegrationBanner = true;
+        _settings.Save();
+        AppLog.Info("用户选择不再显示 Steam 启动集成横幅");
+        SetIntegrationBannerVisible(false, reposition: true);
+        try { _onChanged?.Invoke(); } catch (Exception ex) { AppLog.Warn("设置变更回调异常：" + ex.Message); }
     }
 
     private void OnOpenLogClick(object? sender, EventArgs e)
@@ -1082,6 +1249,31 @@ internal sealed class SettingsForm : Form
         public BufferedPanel()
         {
             DoubleBuffered = true;
+        }
+    }
+
+    private sealed class IntegrationBannerPanel : Panel
+    {
+        private static readonly Color BaseColor = Color.FromArgb(27, 40, 56);
+
+        public IntegrationBannerPanel()
+        {
+            DoubleBuffered = true;
+            BackColor = BaseColor;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+        }
+
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var baseBrush = new SolidBrush(BaseColor))
+                g.FillRectangle(baseBrush, 0, 0, Width, Height);
+            // Semi-transparent yellow tint (~17% alpha) layered over the dark background.
+            using (var yellowFill = new SolidBrush(Color.FromArgb(44, 245, 198, 55)))
+                g.FillRectangle(yellowFill, 0, 0, Width, Height);
+            using (var borderPen = new Pen(Color.FromArgb(236, 188, 44), 1.5f))
+                g.DrawRectangle(borderPen, 1, 1, Width - 3, Height - 3);
         }
     }
 }

@@ -12,9 +12,7 @@ internal sealed record ProxyRepairResult(
     bool Repaired,
     string Message,
     string? OldProxyServer,
-    bool ContentCacheRefreshed = false,
-    bool WaitingForContentRetry = false,
-    Task<bool>? BackgroundCompletion = null)
+    bool ContentCacheRefreshed = false)
 {
     public static ProxyRepairResult Skipped(string message) => new(false, false, message, null);
 }
@@ -73,11 +71,10 @@ internal static class ProxyRepairService
     private const string DummyProxyServer = "http=:0;https=:0";
     private const string MarkerFileName = "proxy-repair-recovery.json";
 
-    // Steam's download scheduler backs off for up to 30 seconds after "No connection", and the
-    // auto-update scheduler may only retry every ~2 minutes when left alone; keep the evidence and
-    // retry windows comfortably wider than those intervals.
-    private static readonly TimeSpan ContentRetryWindow = TimeSpan.FromSeconds(36);
-    private static readonly TimeSpan StaleEvidenceWindow = TimeSpan.FromMinutes(4);
+    // Keep the probe-proxy window very short (~2.4s) and always restore the user's direct settings
+    // before any CM/friends reconnect attempt runs, so GetCMListForConnect never fails on the probe.
+    private static readonly TimeSpan ProbeWindow = TimeSpan.FromSeconds(2.4);
+    private static readonly TimeSpan StaleEvidenceWindow = TimeSpan.FromSeconds(45);
 
     private static readonly Regex ContentLogLineRegex = new(
         @"^\[(?<time>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s+HTTP[^\s]*\s+\([^)]*\)\s+-\s+\S+\s+\((?<target>[^/]+?)\s*/\s*(?<proxy>[^,]+?),\s*host:",
@@ -87,9 +84,8 @@ internal static class ProxyRepairService
         @"\((?<target>[^()\s]+):(?<targetPort>\d+)\s*/\s*(?<proxy>[^(),\s]+):(?<proxyPort>\d+),\s*host:",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
-    private static readonly object BackgroundGate = new();
-    private static Task<bool>? _backgroundTask;
-    private static CancellationTokenSource? _backgroundCts;
+    private static volatile bool _repairInProgress;
+    private static readonly CancellationTokenSource LifetimeCts = new();
 
     private static string MarkerPath => Path.Combine(AppLog.LogDirectory, MarkerFileName);
 
@@ -263,64 +259,42 @@ internal static class ProxyRepairService
         }
     }
 
-    /// <summary>
-    /// Cancels a background content-retry wait (if any) and restores the user's registry values
-    /// before SteamRelink exits. Safe to call multiple times.
-    /// </summary>
+    /// <summary>Cancels an in-flight repair and restores registry values from the marker if needed.</summary>
     public static void Shutdown()
     {
-        Task<bool>? task;
-        CancellationTokenSource? cts;
-        lock (BackgroundGate)
+        try { LifetimeCts.Cancel(); } catch { }
+        try
         {
-            task = _backgroundTask;
-            cts = _backgroundCts;
+            if (File.Exists(MarkerPath))
+            {
+                var marker = JsonSerializer.Deserialize<ProxyRepairRecovery>(File.ReadAllText(MarkerPath, Encoding.UTF8));
+                if (marker is not null && TryRestoreIfStillProbe(marker))
+                    AppLog.Info("退出时已恢复系统代理设置");
+                TryDeleteMarker();
+            }
         }
-
-        if (task is null || task.IsCompleted)
-            return;
-
-        try { cts?.Cancel(); } catch { }
-        try { task.Wait(TimeSpan.FromSeconds(2)); } catch { }
-
-        // Fallback if the watcher did not finish unwinding in time: restore directly from the marker.
-        if (!task.IsCompleted)
+        catch (Exception ex)
         {
-            try
-            {
-                if (File.Exists(MarkerPath))
-                {
-                    var marker = JsonSerializer.Deserialize<ProxyRepairRecovery>(File.ReadAllText(MarkerPath, Encoding.UTF8));
-                    if (marker is not null && TryRestoreIfStillProbe(marker))
-                        AppLog.Info("退出时已恢复系统代理设置");
-                    TryDeleteMarker();
-                }
-            }
-            catch (Exception ex)
-            {
-                AppLog.Error("退出时恢复系统代理设置失败：" + ex.Message);
-            }
+            AppLog.Error("退出时恢复系统代理设置失败：" + ex.Message);
         }
     }
 
-    private static bool HasActiveBackgroundRepair()
-    {
-        lock (BackgroundGate)
-            return _backgroundTask is { IsCompleted: false };
-    }
+    public static bool IsSystemProxyEnabled() => ReadSystemProxyState().ProxyEnableValue != 0;
 
     /// <summary>
-    /// Attempts the no-restart proxy-cache repair. Safe to call for every reconnect when the
-    /// system proxy is off; <paramref name="requireStaleProxyEvidence"/> restricts automatic calls
-    /// to cases where Steam's recent content log still shows traffic going through a proxy.
+    /// Brief, non-suspending proxy-cache refresh. Presents the probe proxy for at most ~2.4s,
+    /// restores the original registry values synchronously before returning, and then triggers
+    /// one more ForceRefresh under clean direct settings. No background proxy holding and no
+    /// test_os_suspend disconnects.
     /// </summary>
     public static async Task<ProxyRepairResult> TryRepairAsync(
         int port,
         bool requireStaleProxyEvidence,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool forceAfterProxySwitch = false)
     {
-        if (HasActiveBackgroundRepair())
-            return ProxyRepairResult.Skipped("已有代理缓存刷新正在等待 Steam 下载器重试");
+        if (_repairInProgress)
+            return ProxyRepairResult.Skipped("已有代理缓存刷新正在执行");
 
         var state = ReadSystemProxyState();
         if (state.EffectiveProxyEnabled)
@@ -329,12 +303,11 @@ internal static class ProxyRepairService
             return ProxyRepairResult.Skipped("系统正在使用 PAC/自动配置，跳过代理缓存刷新");
 
         var staleEvidenceNow = HasRecentStaleProxyEvidence(StaleEvidenceWindow);
-        if (requireStaleProxyEvidence && !staleEvidenceNow)
+        if (requireStaleProxyEvidence && !staleEvidenceNow && !forceAfterProxySwitch)
             return ProxyRepairResult.Skipped("未发现 Steam 仍在使用旧代理的迹象");
 
         var contentLogPath = TryGetContentLogPath();
         var contentStartOffset = contentLogPath is null ? 0 : TryGetFileLength(contentLogPath);
-        var repairStartedUtc = DateTime.UtcNow;
 
         var marker = new ProxyRepairRecovery
         {
@@ -347,17 +320,17 @@ internal static class ProxyRepairService
             CreatedAt = DateTime.Now,
         };
 
-        AppLog.Info($"代理缓存修复：系统代理已关闭，临时刷新 Steam 直连代理缓存（旧配置 ProxyEnable={state.ProxyEnableValue}, ProxyServer={state.ProxyServer ?? "<none>"}；近期旧代理迹象={staleEvidenceNow}）");
-        WriteMarker(marker);
+        AppLog.Info($"代理缓存修复：系统代理已关闭，执行快速直连代理缓存刷新（约 2.4 秒窗口，旧配置 ProxyEnable={state.ProxyEnableValue}, ProxyServer={state.ProxyServer ?? "<none>"}）");
 
+        _repairInProgress = true;
         var registryModified = false;
-        var triggered = false;
-        var contentRefreshed = false;
+        var restored = false;
         var externalChange = false;
-        Task<bool>? background = null;
 
         try
         {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, LifetimeCts.Token);
+            WriteMarker(marker);
             using (var key = Registry.CurrentUser.OpenSubKey(InternetSettingsKey, writable: true)
                    ?? throw new InvalidOperationException("无法打开 Internet Settings 注册表项。"))
             {
@@ -366,178 +339,76 @@ internal static class ProxyRepairService
             }
             registryModified = true;
 
+            var refreshTask = CdpClient.RefreshProxyCacheAsync(port, linked.Token);
             try
             {
-                triggered = await CdpClient.RefreshProxyCacheAsync(port, cancellationToken).ConfigureAwait(false);
+                await Task.WhenAny(refreshTask, Task.Delay(ProbeWindow, linked.Token)).ConfigureAwait(false);
+                if (refreshTask.IsCompleted)
+                    await refreshTask.ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
-                throw;
+                // Restore below immediately regardless of cancellation.
             }
             catch (Exception ex)
             {
-                AppLog.Warn("代理缓存修复：触发 Steam 刷新失败：" + ex.Message);
-                triggered = false;
+                AppLog.Warn("代理缓存修复：刷新调用异常：" + ex.Message);
             }
 
-            if (registryModified && !IsRegistryStillProbe())
-            {
-                // User or a proxy client changed the registry while we were refreshing: never overwrite it.
+            if (!IsRegistryStillProbe())
                 externalChange = true;
-                triggered = false;
-                AppLog.Warn("代理缓存修复：刷新期间系统代理设置被外部修改，保留当前设置并中止修复");
-            }
-            else if (triggered && contentLogPath is not null)
-            {
-                contentRefreshed = ContentLogShowsNewDirectConnection(contentLogPath, contentStartOffset);
-            }
-
-            if (triggered && staleEvidenceNow && !contentRefreshed && !externalChange && contentLogPath is not null)
-            {
-                var deadlineUtc = repairStartedUtc + ContentRetryWindow;
-                if (deadlineUtc - DateTime.UtcNow > TimeSpan.FromMilliseconds(500))
-                {
-                    var cts = new CancellationTokenSource();
-                    background = RunBackgroundContentWatchAsync(marker, contentLogPath, contentStartOffset, deadlineUtc, cts.Token);
-                    lock (BackgroundGate)
-                    {
-                        _backgroundTask = background;
-                        _backgroundCts = cts;
-                    }
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
         }
         catch (Exception ex)
         {
             AppLog.Error("代理缓存修复准备失败：" + ex.Message);
-            return new ProxyRepairResult(true, false, "代理缓存刷新失败：" + ex.Message, state.ProxyServer);
-        }
-        finally
-        {
-            if (background is null)
-            {
-                try
-                {
-                    if (registryModified && TryRestoreIfStillProbe(marker))
-                        AppLog.Info("代理缓存修复：已恢复系统代理设置");
-                    TryDeleteMarker();
-                }
-                catch (Exception ex)
-                {
-                    AppLog.Error("代理缓存修复：恢复系统代理设置失败：" + ex.Message);
-                    // Keep the marker so the next launch can recover the user's settings.
-                }
-            }
-        }
-
-        if (externalChange)
-            return new ProxyRepairResult(true, false, "系统代理设置在刷新期间被修改，已中止修复", state.ProxyServer);
-
-        if (!triggered)
-            return new ProxyRepairResult(registryModified, false, "未能触发 Steam 刷新代理缓存", state.ProxyServer);
-
-        if (background is not null)
-        {
-            AppLog.Info("代理缓存修复：已刷新 Steam 登录/网络代理缓存；正在临时保持直连探测窗口并在后台等待内容下载器重试，以清除下载器缓存的旧代理（最长约 30 秒）");
-            return new ProxyRepairResult(
-                true,
-                true,
-                "已刷新 Steam 直连代理缓存（后台等待下载器重试以同步内容缓存）",
-                state.ProxyServer,
-                ContentCacheRefreshed: false,
-                WaitingForContentRetry: true,
-                BackgroundCompletion: background);
-        }
-
-        AppLog.Info(contentRefreshed
-            ? "代理缓存修复：已检测到 Steam 内容下载器切换为直连，原设置已恢复"
-            : "代理缓存修复：已触发 Steam 重新发现系统代理，原设置已恢复");
-        return new ProxyRepairResult(
-            true,
-            true,
-            contentRefreshed ? "已刷新 Steam 直连代理缓存（下载器已切换直连）" : "已刷新 Steam 直连代理缓存",
-            state.ProxyServer,
-            contentRefreshed);
-    }
-
-    /// <summary>
-    /// Keeps the harmless probe proxy in place in the background until Steam's content/download
-    /// HTTP client retries and logs a direct connection, the bounded deadline expires, the user
-    /// changes the system proxy, or SteamRelink exits. Always restores the original values unless
-    /// an external change owns the registry.
-    /// </summary>
-    private static async Task<bool> RunBackgroundContentWatchAsync(
-        ProxyRepairRecovery marker,
-        string logPath,
-        long startOffset,
-        DateTime deadlineUtc,
-        CancellationToken token)
-    {
-        var refreshed = false;
-        var externalChange = false;
-        try
-        {
-            while (DateTime.UtcNow < deadlineUtc)
-            {
-                await Task.Delay(220, token).ConfigureAwait(false);
-
-                if (!IsRegistryStillProbe())
-                {
-                    externalChange = true;
-                    AppLog.Info("代理缓存修复：等待期间系统代理设置被外部修改，保留当前设置并结束刷新");
-                    break;
-                }
-
-                if (ContentLogShowsNewDirectConnection(logPath, startOffset))
-                {
-                    refreshed = true;
-                    // Let the download client finish its discovery write before restoring the registry.
-                    await Task.Delay(600, token).ConfigureAwait(false);
-                    break;
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // Shutdown requested: fall through and restore the user's settings.
-        }
-        catch (Exception ex)
-        {
-            AppLog.Warn("代理缓存修复：后台等待内容下载器重试异常：" + ex.Message);
         }
         finally
         {
             try
             {
+                if (registryModified && !externalChange && IsRegistryStillProbe())
+                    restored = TryRestoreIfStillProbe(marker);
                 if (externalChange)
-                {
-                    TryDeleteMarker();
-                }
-                else
-                {
-                    var restored = TryRestoreIfStillProbe(marker);
-                    TryDeleteMarker();
-                    if (restored)
-                    {
-                        if (refreshed)
-                            AppLog.Info("代理缓存修复：检测到 Steam 内容下载器已切换为直连，已恢复系统代理设置");
-                        else
-                            AppLog.Warn("代理缓存修复：等待 Steam 内容下载器重试结束（未确认直连），已恢复系统代理设置；如下载仍失败请再次重连");
-                    }
-                }
+                    AppLog.Warn("代理缓存修复：窗口内系统代理被外部修改，保留外部设置");
             }
             catch (Exception ex)
             {
-                AppLog.Error("代理缓存修复：后台恢复系统代理设置失败：" + ex.Message);
-                // Keep the marker so the next launch can recover the user's settings.
+                AppLog.Error("代理缓存修复：恢复系统代理设置失败：" + ex.Message);
             }
+            if (restored || externalChange)
+                TryDeleteMarker();
+            _repairInProgress = false;
         }
 
-        return refreshed;
+        if (!registryModified)
+            return new ProxyRepairResult(false, false, "未能写入临时探测代理", state.ProxyServer);
+
+        var contentRefreshed = contentLogPath is not null && ContentLogShowsNewDirectConnection(contentLogPath, contentStartOffset);
+
+        // Brief settle + ForceRefresh after direct settings are back in place so CM/friends/login
+        // HTTP requests discover direct configuration right before we trigger Reconnect.
+        try
+        {
+            await Task.Delay(220, CancellationToken.None).ConfigureAwait(false);
+            await CdpClient.ForceRefreshProxyAsync(port, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("代理缓存修复：恢复后 ForceRefresh 异常：" + ex.Message);
+        }
+
+        if (externalChange)
+            return new ProxyRepairResult(true, false, "系统代理设置在刷新期间被修改，已中止修复", state.ProxyServer);
+        if (!restored)
+            return new ProxyRepairResult(true, false, "未能恢复原系统代理设置", state.ProxyServer);
+
+        AppLog.Info("代理缓存修复：已完成非挂起刷新并恢复系统直连设置");
+        return new ProxyRepairResult(
+            true,
+            true,
+            "已快速刷新 Steam 直连代理缓存（系统代理已恢复原设置）",
+            state.ProxyServer,
+            contentRefreshed);
     }
 
     private static bool TryRestoreIfStillProbe(ProxyRepairRecovery marker)

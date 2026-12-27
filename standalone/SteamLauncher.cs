@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace SteamRelink;
 
@@ -10,13 +11,55 @@ internal static class SteamLauncher
     {
         try
         {
-            Process.Start(new ProcessStartInfo(steamExe, DebugFlag) { UseShellExecute = true });
+            // SteamRelink itself runs as administrator (requireAdministrator). Launch Steam via an
+            // explorer.exe-handled shortcut so Steam runs with the normal (non-elevated) desktop token
+            // instead of inheriting administrator rights (which can cause game/UAC issues).
+            StartUnelevatedViaExplorer(steamExe, DebugFlag);
             return (true, "已以重连模式启动 Steam，正在等待界面就绪…");
         }
         catch (Exception ex)
         {
-            return (false, "无法启动 Steam：" + ex.Message);
+            AppLog.Warn("通过 explorer 非提权启动 Steam 失败，回退为直接启动：" + ex.Message);
+            try
+            {
+                Process.Start(new ProcessStartInfo(steamExe, DebugFlag) { UseShellExecute = true });
+                return (true, "已以重连模式启动 Steam，正在等待界面就绪…");
+            }
+            catch (Exception fallbackEx)
+            {
+                return (false, "无法启动 Steam：" + fallbackEx.Message);
+            }
         }
+    }
+
+    private static void StartUnelevatedViaExplorer(string steamExe, string arguments)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "SteamRelink-launch");
+        Directory.CreateDirectory(dir);
+        var lnkPath = Path.Combine(dir, "SteamRelinkSteam.lnk");
+
+        var shellType = Type.GetTypeFromProgID("WScript.Shell")
+            ?? throw new InvalidOperationException("WScript.Shell 不可用");
+        dynamic shell = Activator.CreateInstance(shellType)!;
+        dynamic lnk = shell.CreateShortcut(lnkPath);
+        try
+        {
+            lnk.TargetPath = steamExe;
+            lnk.Arguments = arguments;
+            lnk.WorkingDirectory = Path.GetDirectoryName(steamExe) ?? string.Empty;
+            lnk.IconLocation = steamExe + ",0";
+            lnk.WindowStyle = 1;
+            lnk.Save();
+        }
+        finally
+        {
+            if (Marshal.IsComObject(lnk)) Marshal.ReleaseComObject(lnk);
+            if (Marshal.IsComObject(shell)) Marshal.ReleaseComObject(shell);
+        }
+
+        // explorer.exe runs at medium integrity and executes the shortcut's target + arguments
+        // under the interactive user's normal token.
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{lnkPath}\"") { UseShellExecute = false });
     }
 
     /// <summary>

@@ -14,7 +14,7 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 ## 主要功能
 
 - **断联检测 + 自动回连**：每秒轮询 Steam 连接状态，断联持续约 2 秒后触发通知并立即尝试回连一次；之后按设定周期重试（15 秒 / 30 秒 / 1 分钟 / 2 分钟 / 5 分钟，默认 30 秒）。每次尝试最多等待 12 秒，恢复在线即判定成功。
-- **关闭系统代理后的下载修复（1007 起，1008 优化）**：如果 Steam 是在系统代理开启时启动的，之后关闭系统代理去直连下载/更新，Steam 仍会缓存旧代理（例如 `127.0.0.1:7897`），显示“无互联网连接”且必须重启 Steam 才能恢复。现在手动重连（以及检测到近期下载失败迹象时的自动回连）会一并刷新 Steam 的直连代理缓存：短暂给出一个无害的探测代理值让 Steam 清空旧地址/端口，随后原样恢复系统代理设置；如果 Steam 下载器正处于“无连接”后的约 30 秒退避期，探测窗口会在后台继续保持到下载器重试并确认直连，期间不阻塞登录重连。
+- **关闭系统代理后的下载修复（1007 起，1009 快速重做为非挂起约 2.4 秒刷新）**：如果 Steam 是在系统代理开启时启动的，之后关闭系统代理去直连下载/更新，Steam 会缓存旧代理（例如 `127.0.0.1:7897`）导致显示“无互联网连接”。1009 起彻底放弃 `test_os_suspend`/`test_resume`（实测会主动断开当前已连接的 CM 并触发新的重连冷却）与后台驻留假代理：改为极短探测窗口内两次 `Network.ForceRefresh()` 触发非挂起代理重新发现，`finally` 中立即原样恢复注册表；同时新增**系统代理开启 → 关闭（ON→OFF）跳变即时感知**，一旦检测到代理被关闭立即清除失败退避与已完成标记并触发一轮自动回连，好友在线状态不再无谓等待数十秒；若 Steam 原生重连仍在冷却或 Connect Tokens 限流中，会读取 `connection_log.txt` 剩余等待时间并避开重复 `Reconnect()` 调用，防止耗尽 Connect Tokens 被推迟数分钟。
 - **Steam 内悬浮窗**：在 Steam 主窗口与好友列表的内部右上角显示“回连”悬浮窗，点击立即执行一次回连。显示方式按窗口独立设置，设置页分为 **Steam 主界面 / 好友界面** 两列，每列选项顺序为 **永不显示 / 断联时显示 / 常驻显示**；默认 **主界面断联时显示、好友界面常驻显示**。
   - 左键点击：立即执行一次回连；
   - 右键点击：弹出与托盘图标完全相同的右键菜单（可打开设置、立即重连、查看构建版本等）；
@@ -24,9 +24,11 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 - **纯托盘运行**：取消主窗口，仅保留托盘图标与右键菜单；左键双击托盘图标或再次运行 exe 可打开设置窗口。可在设置中隐藏托盘图标（主界面或好友界面至少一个悬浮窗为「常驻显示」时允许开启）。
 - **紧凑设置窗口**：内容区引入滚动条，默认客户区高度 600 逻辑像素（100% 缩放下 600px，150% 缩放下 900px 物理像素），页头和底栏固定；支持鼠标滚轮（整格输入会平滑缓动滚动）以及右侧细滚动条的拖动/点击；窗口带 `WS_EX_COMPOSITED` 合成，快速拖动不拉丝；滚轮仅在指针位于本窗口可见区域时响应，不会穿透遮挡它的前台窗口。
 - **圆形多风格图标**：4 种圆形 Steam 风格图标可选，颜色表示连接状态；默认「经典」为抽象的白色八木天线（突出“连接”含义），同时作为 exe、窗口、标题栏和设置页的整个程序默认图标。
-- **构建版本号**：托盘/悬浮窗右键菜单、设置窗口标题栏与页脚显示构建版本；首次发布为 **1001**，当前为 **1008**，以后每次发布构建 +1。
+- **构建版本号**：托盘/悬浮窗右键菜单、设置窗口标题栏与页脚显示构建版本；首次发布为 **1001**，当前为 **1009**，以后每次发布构建 +1。
+- **默认管理员运行 + 低权限 Steam 启动隔离**：`app.manifest` 声明 `requireAdministrator`（避免修改快捷方式/启动项权限不足，并保证高权限托盘消息与计划任务自启正常）。程序自身提权运行，但启动/重启 Steam 时会先在工作目录外的 `%TEMP%\SteamRelink-launch` 生成带 `-cef-enable-debugging` 的临时快捷方式并交由 `explorer.exe` 代为打开，使 Steam 始终以普通（非管理员）权限运行，避免游戏或系统交互权限异常。
+- **启动集成顶部横幅**：当 Steam 启动集成未启用且用户未选择“不再提醒”时，设置窗口顶部固定展示黄色边框、半透明黄色底色横幅（“启用 Steam 启动集成服务”/“下次启动 SteamRelink 时无需重启 Steam”）：右侧 `[启用]` 无二次确认直接修改并立即隐藏横幅，`[不再提醒]` 持久保存 `DismissIntegrationBanner=true` 永不再显示；横幅显示时窗口客户区仍固定为 600 逻辑像素（滚动视口相应缩短）。
 - **启动前明确确认**：启动时若检测到 Steam 未运行或未带 `-cef-enable-debugging` 参数，会先弹窗说明；默认按钮为“否”，只有明确点击“是”才会启动或重启 Steam。
-- **通知**：通过托盘气泡通知，可分别开关各项通知（见下方设置项）；隐藏托盘图标时通知会跳过并写入日志。
+- **自绘卡片通知**：不再依赖 Windows 系统托盘气泡（系统气泡会缓存早期 EXE 图标，且在隐藏托盘图标后无法显示），改为自绘置顶圆角卡片（`WS_EX_NOACTIVATE` 不抢焦点、点击或右上角 × 关闭、悬停暂停自动关闭、5.2 秒自动消失、多条向上堆叠），左侧状态色条，图标实时按当前选中的 `TrayIconStyle` 用 `IconFactory` 绘制（默认即八木天线）；关闭对应通知子开关时不弹，隐藏托盘图标后依然正常通知。
 
 ## 悬浮窗位置与显示模式
 
@@ -55,7 +57,7 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 
 ## 快速开始
 
-1. 双击 `dist\SteamRelink.exe`（win-x64 自包含单文件，35,978,647 B / 约 34.31 MiB，无需安装 .NET 运行时；体积优化见下文「构建体积优化」）。
+1. 双击 `dist\SteamRelink.exe`（win-x64 自包含单文件，35,985,830 B / 约 34.32 MiB，无需安装 .NET 运行时；默认请求管理员权限运行，体积优化见下文「构建体积优化」）。
 2. 启动时会先检测 Steam：
 
 | 启动时检测到的状态 | 弹窗提示 | 确认后的动作 |
@@ -94,7 +96,7 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 
 <img src="docs/app-icon.png" width="96" alt="SteamRelink 默认八木天线图标">
 
-右键菜单每次打开都会刷新显示，并已精简为紧凑的短文案：`● 已连接`、`自动回连：开 · 30 秒重试`、`悬浮窗：主 断联 ✓ · 友 常驻 ✓`、`上次：…`、`立即重连`、按需出现的 `重启 Steam…` / `启动 Steam…`、`设置…`、`运行日志`、`构建版本 1008`、`退出`（下图为构建 1006 的悬浮窗右键菜单截图，布局与文案与 1008 相同，仅版本号显示为 1006；当前构建 1008 的菜单显示 `构建版本 1008`）：
+右键菜单每次打开都会刷新显示，并已精简为紧凑的短文案：`● 已连接`、`自动回连：开 · 30 秒重试`、`悬浮窗：主 断联 ✓ · 友 常驻 ✓`、`上次：…`、`立即重连`、按需出现的 `重启 Steam…` / `启动 Steam…`、`设置…`、`运行日志`、`构建版本 1009`、`退出`（下图为构建 1006 的悬浮窗右键菜单截图，布局与文案与 1009 相同，仅版本号显示为 1006；当前构建 1009 的菜单显示 `构建版本 1009`）：
 
 ![右键菜单](docs/tray-menu.png)
 
@@ -104,17 +106,17 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 
 ## 设置项
 
-设置保存在 `%LOCALAPPDATA%\SteamRelink\settings.json`，在设置窗口内修改后立即生效并持久化。设置窗口默认客户区 500×600 逻辑像素（150% DPI 下 750×900 物理像素，含标题栏与边框为 754×947），内容较长时通过右侧滚动条或鼠标滚轮滚动，页头与底栏固定；滚轮滚动采用约 55 ms 时间常数的指数缓动，连续滚轮输入会累加目标并平滑滚动到位：
+设置保存在 `%LOCALAPPDATA%\SteamRelink\settings.json`，在设置窗口内修改后立即生效并持久化。设置窗口默认客户区 500×600 逻辑像素（150% DPI 下 750×900 物理像素，含标题栏与外框为 772×956），内容较长时通过右侧滚动条或鼠标滚轮滚动，页头与底栏固定；滚轮滚动采用约 55 ms 时间常数的指数缓动，连续滚轮输入会累加目标并平滑滚动到位：
 
 | 分组 | 设置项 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| 常规 | 开机启动 | 关 | 写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\SteamRelink = "<exe 路径>" --tray`；关闭时删除该项 |
+| 常规 | 开机启动 | 关 | 优先创建计划任务 `SteamRelink`（登录触发、`RunLevel=Highest`，兼容管理员模式自启）并清理旧版 HKCU Run 项；创建失败回退写 HKCU Run；启动时自动把旧版 Run 项迁移为计划任务；关闭时同时删除计划任务与 Run 项 |
 | 常规 | 自动回连 | 开 | 断联稳定后立即尝试一次；失败后按周期重试 |
 | 常规 | 重试周期 | 30 秒 | 可选 15 秒 / 30 秒 / 1 分钟 / 2 分钟 / 5 分钟 |
 | Steam 内悬浮窗 | 主界面显示方式 | 断联时显示 | 与好友界面分列独立设置；列内顺序：永不显示 / 断联时显示 / 常驻显示 |
 | Steam 内悬浮窗 | 好友界面显示方式 | 常驻显示 | 与主界面分列独立设置；列内顺序：永不显示 / 断联时显示 / 常驻显示 |
 | Steam 内悬浮窗 | 悬浮窗图标风格 | 八木天线 | 八木天线 / 闪电 / 刷新按钮（两个旋转箭头）；两个窗口共用，点击即时保存并刷新悬浮窗 |
-| Steam 内悬浮窗 | 隐藏托盘图标 | 关 | 主界面或好友界面至少一个为「常驻显示」时可开启；两个都未常驻时开关禁用，已开启的会自动关闭并恢复托盘图标；隐藏时通知跳过并写日志 |
+| Steam 内悬浮窗 | 隐藏托盘图标 | 关 | 主界面或好友界面至少一个为「常驻显示」时可开启；两个都未常驻时开关禁用，已开启的会自动关闭并恢复托盘图标；隐藏时自绘通知卡片仍正常弹出 |
 | 托盘图标风格 | 图标风格 | 经典（八木天线） | 经典 / 极简徽章 / 霓虹光环 / 信号徽章；点击预览卡片即时保存并更新托盘图标 |
 | 通知 | 总通知 | 开 | 关闭后不再弹出任何系统通知（不影响日志与悬浮窗） |
 | 通知 | 启动通知 | 开 | 程序启动时提示已在后台监测 |
@@ -123,6 +125,8 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 | 通知 | 自动重连失败尝试通知 | 关 | 某次自动回连尝试超时失败时提示（之后会按周期继续重试） |
 | 通知 | 手动重连结果通知 | 开 | 通过悬浮窗或托盘菜单手动重连成功/失败时提示 |
 | Steam 启动集成（可选） | 启动项带调试参数 | 未启用 | 仅修改 Steam 的 Run 启动项与 Steam 快捷方式，不会自动写入；点击“启用…”/“撤销”并确认后才会修改系统 |
+
+当「Steam 启动集成」未启用且未点击过“不再提醒”时，设置窗口顶部会显示黄色提示横幅（标题“启用 Steam 启动集成服务”、副标题“下次启动 SteamRelink 时无需重启 Steam”、右侧 `[启用]` `[不再提醒]`）；[启用] 无二次确认直接调用启动集成修改，成功后横幅消失；底部原有「Steam 启动集成（可选）」区域仍保留带确认的启用/撤销入口。
 
 > “开机启动”只控制 SteamRelink 自身是否随 Windows 启动；“Steam 启动集成”是另一项可选设置，让 Steam 自身启动时带上 `-cef-enable-debugging`。两者互不绑定。
 
@@ -147,20 +151,20 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
   6. 手动回连也会等待 12 秒判定结果；在线时手动点一下则立即返回“当前已在线，已发送一次重连请求”。
 - 它不会关闭游戏、不会重启 Steam，也不修改 Steam 安装文件；只有用户明确确认后才启动/重启 Steam，或在用户点击“启用…”后修改启动项与快捷方式。
 
-## 关闭系统代理后的下载修复（1007 起，1008 优化）
+## 关闭系统代理后的下载修复（1007 引入，1009 重做快速恢复）
 
-**问题现象**：例如在系统代理开启（`127.0.0.1:7897`）时启动 Steam，随后关闭系统代理准备直连下载或更新游戏，Steam 却显示“无互联网连接”、下载任务失败，必须关闭所有游戏并重启 Steam 才能恢复。原因是 Steam 的 HTTP 客户端在系统代理关闭后重新发现代理时走了提前返回分支，没有清掉内部缓存的旧代理地址和端口；登录/好友客户端由 `test_os_suspend` / `test_resume` 与 `ForceRefresh()` 触发的重新发现可以清掉，但**内容下载客户端（`SteamCache`）只会在它自己下一次发出 HTTP 请求时**才重新发现，而下载失败后 Steam 调度器还会退避约 30 秒。
+**问题现象**：例如在系统代理开启（`127.0.0.1:7897`）时启动 Steam，随后关闭系统代理准备直连下载或更新游戏，Steam 却显示“无互联网连接”、好友长时间显示离线，必须重启 Steam 才能恢复。原因是 Steam 的 HTTP 客户端在系统代理关闭后重新发现代理时走了提前返回分支，没有清掉内部缓存的旧代理地址和端口。
 
-**修复流程**（`ProxyRepairService.cs`，不修改 Steam 安装文件、不改 Steam 自身代理配置）：
+**为什么 1008 慢**：1007/1008 使用 `test_os_suspend` → `test_resume` 唤醒网络刷新，但实测 Steam 日志显示 `test_os_suspend` 会执行 `CCMInterface::OnSystemPowerStateSuspend - Disconnecting and forcing proxy refresh later` —— **把原本在线的 CM 连接主动断开**，并触发 Steam 原生重连排程与 Connect Tokens 消耗；同时后台 watcher 把假代理 `http=:0;https=:0` 留在系统注册表最长约 36 秒，导致整个恢复拖到数十秒甚至更久。
 
-1. 仅在 Windows 系统代理已关闭且未使用 PAC / 自动配置时执行；系统代理开启或启用 PAC 时跳过。
-2. 读取并记录 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的原始 `ProxyEnable` / `ProxyServer` 值；写入恢复标记 `%LOCALAPPDATA%\SteamRelink\proxy-repair-recovery.json`。
-3. 临时写入 `ProxyServer = http=:0;https=:0`、`ProxyEnable = 1`。WinHTTP 会把这个值返回给 Steam，而 Steam 解析为“空主机 / 0 端口 = 不使用代理”，从而在重新发现时把缓存的旧代理地址区写零、端口写 0。
-4. 通过 CDP 执行 `SteamClient.Console.ExecCommand("test_os_suspend")` → 约 2.5 秒 → `test_resume` → `Network.ForceRefresh()`，刷新 Steam 登录/网络 HTTP 客户端的代理代际并强制重新发现。
-5. 若 `content_log.txt` 中**最后一条** HTTP 连接记录距现在不超过 4 分钟，且“目标地址 / 代理地址”不同（说明 Steam 下载器最近仍通过旧代理发起请求；如果最后一条已经是直连目标/目标，说明代理缓存已刷新，不再进入后台等待），在后台继续保留探测窗口最多约 36 秒（覆盖下载调度器约 30 秒退避，以及无人操作时自动更新调度约 2 分钟的重试间隔），每 220 毫秒检查日志；一旦出现新追加的直连记录（目标端点与对端端点相同且非回环地址），等待 600 毫秒让缓存落盘后立即原样恢复注册表。
-6. 手动重连总会尝试该修复（每个“Steam 进程 + ProxyServer”代理关闭周期一次）；自动回连只在上述近期旧代理失败迹象存在时执行，避免无下载任务时无谓改动注册表。
-7. **安全保护**：如果在同步刷新或后台等待期间系统代理设置被用户或其他代理软件修改，程序立即放弃恢复旧值、保留外部设置并删除标记；程序退出时取消后台等待并恢复原值；如果进程在探测窗口中被强杀，下次启动 `RecoverInterruptedRepair()` 只会在注册表仍为探测值时才恢复原值，否则只清理标记。
-8. 后台探测窗口不阻塞登录/好友重连；如果 36 秒内未确认下载器直连（例如没有待处理下载），日志会记录未确认并允许下次重连再次尝试修复。
+**1009 快速流程**（`ProxyRepairService.cs`，无后台假代理驻留）：
+
+1. 前置条件：系统代理已关闭且未使用 PAC / 自动配置；自动修复在**刚检测到系统代理从开启变为关闭（ON→OFF 边沿）**、近期旧代理失败迹象或手动回连时触发，每个代理关闭周期最多一次（`forceAfterProxySwitch` 可强制重做一次）。
+2. 记录原始 `ProxyEnable` / `ProxyServer` 并写入恢复标记 `%LOCALAPPDATA%\SteamRelink\proxy-repair-recovery.json`；临时写入 `ProxyServer=http=:0;https=:0`、`ProxyEnable=1`（Steam 解析为地址区全 0、端口 0，即直连）。
+3. **非挂起刷新（限时 2.4 秒）**：并发执行两次 `SteamClient.System.Network.ForceRefresh()`（间隔约 1.05 秒）触发 WinHTTP 代理代际重新发现，**绝不调用 `test_os_suspend` / `test_resume`**，也不主动断开当前 CM 连接；CDP 请求最多等待 `ProbeWindow`（2.4 秒）即放弃等待返回。
+4. **立即恢复直连**：`finally` 中检查注册表当前值仍是我们的探测值时立即恢复原值并删除标记（若期间被用户/代理软件改过，则保留外部修改），随后短暂延时 220 ms 再补一次 `Network.ForceRefresh()`。函数返回前注册表必定已恢复，**没有任何后台假代理窗口**。
+5. **自动回连去无谓等待**：监测循环每次 tick 读取 `ProxyEnable`，发现 `true→false` 跳变立即递增 `_proxyOffEpoch`、清零自动失败计数并立即尝试自动回连；若 Steam 原生重连冷却中（解析 `logs/connection_log.txt` 末尾 `reconnection is already scheduled in X s` 或 `No Connect Tokens left available, waiting X`），且剩余冷却 > 4 秒时跳过重复 `User.Reconnect()`，按剩余冷却时间（限制在 6～45 秒）后再检查，避免重复调用 `Reconnect()` 耗尽 Connect Tokens 被 Steam 推迟 200 秒以上；连续自动尝试失败采用温和渐进退避（周期基础上每次失败 +10 秒、上限 +40 秒且不小于 22 秒，封顶 60 秒），并补调 `g_FriendsUIApp.m_CMInterface.Connect()` 促使好友 CM 尽快建连。
+6. **安全保护**：`RecoverInterruptedRepair()` 在下次启动时仅在注册表仍为探测值时才恢复原值并清理标记；手动与自动修复全程同步收尾。
 
 ## 命令行模式（适合脚本 / 排障）
 
@@ -172,7 +176,7 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 | `--tray` | 同上（供开机启动使用） | — |
 | `--port N` | 指定 Steam 调试端口（默认 8080，需与启动参数的 `-devtools-port N` 一致） | — |
 | `--status` | 检测状态与连接状态（输出 probe / steamRunning / connection） | 0=就绪；1=端口已开但界面未就绪；2=未开端口且 Steam 未运行；3=Steam 正在运行但未启用重连端口 |
-| `--reconnect` | 立即执行一次重连（系统代理关闭时会先刷新 Steam 直连代理缓存；若最近有下载失败迹象，会等待后台确认下载器直连，最长约 30 秒）；输出包含 `proxyRepaired` 与 `contentRefreshed` | 0=成功调用到重连 API；1=失败 |
+| `--reconnect` | 立即执行一次重连（系统代理关闭且需要时会先做限时约 2.4 秒的非挂起代理缓存刷新并立即恢复原注册表，无后台等待）；输出包含 `proxyRepaired` | 0=成功调用到重连 API；1=失败 |
 | `--restart-debug` | 关闭 Steam（如正在运行）并以 `-cef-enable-debugging` 重新启动，最多等待 70 秒界面就绪 | 0=就绪；1=失败 |
 | `--preview-integration` | 只读预览“Steam 启动集成”会改哪些项，不写入 | 0 |
 | `--help` | 显示帮助 | 0 |
@@ -180,19 +184,20 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 ## 安全提示与限制
 
 - 开启 `-cef-enable-debugging` 后，Steam 会在 `127.0.0.1:8080` 提供本地 CDP 接口，本机上任何程序都能借此执行 JS 控制 Steam 界面。请只在自己信任的电脑上启用。
-- 给 Steam 快捷方式 / 启动项追加调试参数的做法与 2026-12 火绒安全报告里某恶意程序的手法相似，杀毒软件可能对相关行为敏感；如遇拦截请自行判断是否放行。所有系统改动都必须由用户在界面中确认后才会发生。
+- 给 Steam 快捷方式 / 启动项追加调试参数的做法与 2026-12 火绒安全报告里某恶意程序的手法相似，杀毒软件可能对相关行为敏感；如遇拦截请自行判断是否放行。启动时重启 Steam 需用户在弹窗中确认；顶部横幅 `[启用]` 与底部“启用…”分别为无二次确认直接启用与带确认启用（底部入口）两种明确用户点击路径。
 - 重连只能让 Steam 立即重新尝试连接并刷新其缓存的代理配置，不能修复代理 / 路由 / 网卡本身的问题。如果系统代理仍开启且代理本身不通，请先恢复代理再重连。系统代理关闭后 Steam 仍缓存旧代理导致下载显示“无互联网连接”的问题，由构建 1007 起的代理缓存修复流程处理；使用 PAC / 自动配置或系统代理仍开启时跳过该修复。
-- 代理缓存修复期间的探测窗口最多约 36 秒（仅当最近 4 分钟内最后一条内容连接日志仍显示走旧代理时才会保持）；如果此期间用户或其他代理软件改动了系统代理设置，程序会保留外部修改并中止修复，不会覆盖新设置。
+- 代理缓存修复的同步探测窗口约 2.4 秒，在 `finally` 中立即恢复原注册表值（仅当注册表仍为探测值时才覆盖，外部修改会被完整保留），无后台假代理驻留。
 - 重连发起后需要几秒完成 CM 握手与登录（实测约 7~9 秒，取决于当前网络 / 代理延迟）；若某次恢复耗时略超 12 秒，可能出现该次判定失败、下一轮轮询随即识别为已连接的情况。
 - 自动回连尝试超时为 12 秒；若网络本身长时间不可用，程序会按设定周期持续重试而不会卡死，可在设置中关闭自动回连或调长周期。
 - 该方式依赖 Steam 客户端当前的 JS 接口（在本机 Steam build `1797911173`、Chromium 126 上验证）。Steam 更新后接口若改名，程序仍会尝试调用存在的接口并把结果写入日志。
 - 若 8080 端口被其他程序占用，可用 Steam 参数 `-devtools-port <端口>` 启动 Steam，并用 `SteamRelink.exe --port <端口>` 对齐。
 - 开机启动项记录的是当前 exe 路径；移动 exe 后需要在设置里关闭再打开“开机启动”以更新路径。
-- 隐藏托盘图标后没有托盘气泡入口，通知会直接跳过并写入日志；需要恢复托盘或改回设置时，可通过悬浮窗右键菜单或再次运行 exe 打开设置窗口。
+- 隐藏托盘图标后自绘置顶通知卡片仍会正常弹出（图标按当前托盘图标风格绘制）；需要打开设置窗口时可通过悬浮窗右键菜单或再次运行 exe（会唤出设置窗口）。
+- 本程序默认以管理员身份运行（`requireAdministrator`），因此开机启动使用 `ONLOGON` / `RunLevel=Highest` 计划任务（管理员组用户 UAC 开启时由计划任务直接提权免弹窗启动）；若创建计划任务失败回退到 HKCU Run，管理员模式下系统可能跳过自启。Steam 本身通过 `explorer.exe` 打开临时快捷方式以普通权限启动，避免继承管理员权限。
 
 ## 构建版本规则
 
-- 当前构建版本：**1008**（定义在 `standalone\BuildInfo.cs` 的 `BuildInfo.BuildNumber`，并同步到 `SteamRelink.csproj` 的 `Version=1.0.1008` / `FileVersion=1.0.1008.0` / `AssemblyVersion=1.0.1008.0`）。
+- 当前构建版本：**1009**（定义在 `standalone\BuildInfo.cs` 的 `BuildInfo.BuildNumber`，并同步到 `SteamRelink.csproj` 的 `Version=1.0.1009` / `FileVersion=1.0.1009.0` / `AssemblyVersion=1.0.1009.0`）。
 - 以后每次发布新构建，都将 `BuildInfo.BuildNumber` 与 csproj 的版本字段同步 +1（使用根目录 `build-release.ps1` 可自动完成）；设置窗口标题栏、页脚，以及托盘/悬浮窗右键菜单都会自动读取并显示新版本号。
 - 构建记录：
   - **1001**：首个正式构建（设置滚动条、四种悬浮窗模式、悬浮窗右键菜单、隐藏托盘图标联动、无外发光闪电图标、多图标风格、经典八木天线默认图标）。
@@ -202,6 +207,7 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
   - **1005**：首次以 MIT 许可在 GitHub 公开的开源发布构建——新增根目录 `LICENSE`（`Copyright (c) 2026 Luoxuchan`）与 `THIRD-PARTY-NOTICES.txt`（打包的 .NET 10.0.3 运行时与 Windows 桌面运行时 MIT 许可及第三方声明），并作为嵌入资源写入 EXE；更新 csproj 版权/作者/仓库地址元数据；`.gitignore` 排除 `dist/`；早期未采用的 `millennium-plugin/` 原型移出仓库；README 增补许可、第三方声明与 Valve 非官方声明。EXE 为 **35,962,211 B（34.30 MiB）**，仅比 1004 增加 14,680 B（嵌入声明压缩后），功能与界面不变。
   - **1006**：设置窗口引入 `WS_EX_COMPOSITED` 修复快速拖动拉丝；低层鼠标滚轮钩子在失焦下可滚动，且通过 `WindowFromPoint` 判断指针处顶层窗口，避免滚轮穿透前台窗口；滚轮改为约 55 ms 时间常数的平滑缓动；新增悬浮窗图标风格三选（八木天线默认 / 闪电 / 刷新按钮，设置页卡片即时切换）；精简托盘与悬浮窗共用右键菜单文案；好友列表离线横幅（`.ConnectionTrouble`）出现时悬浮窗同步下移 32 CSS px。EXE 为 **35,968,090 B（34.30 MiB）**。
   - **1007**：引入“关闭系统代理后 Steam 仍缓存旧代理导致下载无互联网连接”的免重启修复（`ProxyRepairService.cs`）——临时 `ProxyServer=http=:0;https=:0` 探测值 + `ProxyEnable=1` + `test_os_suspend`/`test_resume` + `Network.ForceRefresh()`，后台保持探测窗口等待内容下载器重试，支持外部改动保护、退出清理与启动崩溃恢复（中间构建，由 1008 取代）。
+  - **1009**：① 代理缓存修复重做——去除 `test_os_suspend`/`test_resume`（避免主动断开 CM）与后台最长 36 秒假代理驻留，改为限时约 2.4 秒非挂起双次 `Network.ForceRefresh()` 并在 `finally` 立即恢复注册表；新增系统代理开启→关闭跳变即时自动回连、原生重连冷却与 Connect Tokens 保护（解析 `connection_log.txt` 冷却剩余秒数避免重复触发 `Reconnect()`）与好友 `m_CMInterface.Connect()` 补调。② 通知改为自绘置顶圆角卡片（`ToastNotifier.cs`），图标按当前选中的 `TrayIconStyle` 实时绘制（默认八木天线），隐藏托盘图标时同样弹出。③ 默认 `requireAdministrator` 管理员运行，Steam 启动改为经 `explorer.exe` 代开 `%TEMP%\SteamRelink-launch` 临时快捷方式以保持普通权限；开机启动迁移为 `ONLOGON` `Highest` 计划任务并自动迁移旧 HKCU Run 项；设置页顶部新增黄框半透明黄底「启用 Steam 启动集成服务」横幅（`[启用]` 无二次确认直接生效并隐藏、`[不再提醒]` 持久保存）。EXE 为 **35,985,830 B（34.32 MiB）**，SHA-256 `8804946D06DBADA3E3DF3D37C0ED2C5AD2FF860553D3514528A5FD3311BABE79`。
   - **1008**：完善旧代理迹象判定——改为“最近 4 分钟内最后一条内容连接日志仍为代理连接”才保持后台探测窗口，并识别下载调度器约 30 秒退避与约 2 分钟自动重试间隔，避免等待较久漏判或直连成功后误判；其余修复流程与 1007 相同。EXE 为 **35,978,647 B（34.31 MiB）**，SHA-256 `3C5284A2AF142E003E35CDA97480B9E82328786B2DBA72CFA8AAE05D254082A8`。
 
 ## 开源许可与声明
@@ -290,36 +296,37 @@ build-release.ps1           # 一键发布：构建号自动递增 + 清理增�
 tools/Optimize-SingleFile.ps1 # 剥离 minidump DAC 资源并重排单文件包体绝对偏移（带自检）
 standalone/
   Directory.Build.targets   # 仅在自包含单文件发布时剔除 27 个未使用框架 DLL（不影响 dotnet build / 调试）
-  SteamRelink.csproj        # net10.0-windows WinExe，PerMonitorV2，应用图标，版本 1.0.1008，嵌入 LICENSE / THIRD-PARTY-NOTICES
-  BuildInfo.cs              # 构建版本号（1008，后续发布 +1）
+  SteamRelink.csproj        # net10.0-windows WinExe，PerMonitorV2，应用图标，版本 1.0.1009，嵌入 LICENSE / THIRD-PARTY-NOTICES
+  BuildInfo.cs              # 构建版本号（1009，后续发布 +1）
   Program.cs                # 入口：单实例、托盘上下文、CLI 模式（--reconnect 含代理缓存修复）
   TrayAppContext.cs         # 托盘图标颜色/风格/提示、动态右键菜单、启动确认流程、退出清理（含代理修复收尾）
   SteamMonitorService.cs    # 单一监测循环：断联状态机、自动/手动回连、通知分发、悬浮窗同步、代理缓存修复调度
-  ProxyRepairService.cs     # 关闭系统代理后的 Steam 直连代理缓存修复（探测代理值、崩溃恢复标记、内容日志判定、后台等待与外部改动保护）
-  SettingsForm.cs           # 简约暗色设置窗口（固定页头页脚 + 可滚动内容区 + 悬浮窗两列设置 + 悬浮窗风格卡片 + 平滑滚轮/防穿透钩子 + 手动 DPI 布局）
+  ProxyRepairService.cs     # 关闭系统代理后的 Steam 直连代理缓存修复（限时约 2.4 秒非挂起刷新、finally 立即恢复、探测值崩溃恢复与外部改动保护）
+  SettingsForm.cs           # 简约暗色设置窗口（顶部启动集成横幅 + 固定页头页脚 + 可滚动内容区 + 悬浮窗两列设置 + 图标风格卡片 + 平滑滚轮/防穿透钩子 + 手动 DPI 布局）
   ScrollBarControl.cs       # 设置窗口用的细窄自定义垂直滚动条
   ToggleSwitch.cs           # 设置窗口用的开关控件
   IconStyleOption.cs        # 设置窗口用的托盘图标风格预览选择卡片
   OverlayStyleOption.cs     # 设置窗口用的悬浮窗图标风格预览选择卡片
   OverlayIconFactory.cs     # 悬浮窗三套单色内联 SVG 图标（八木天线 / 闪电 / 刷新按钮）及设置页预览绘制
-  CdpClient.cs              # CDP 目标发现、WebSocket Runtime.evaluate、状态读取/重连/悬浮窗注入、代理缓存刷新（suspend/resume/ForceRefresh）
+  CdpClient.cs              # CDP 目标发现、WebSocket Runtime.evaluate、状态读取/重连/悬浮窗注入、非挂起代理刷新（Network.ForceRefresh）
   OverlayScripts.cs         # 主窗口与好友列表悬浮窗脚本（Shadow DOM，三套图标，无外发光，跟随离线横幅下移）
   LocalCallbackServer.cs    # 仅监听 127.0.0.1 随机端口的回调服务（随机令牌校验，/reconnect 与 /menu）
-  SteamLauncher.cs          # 启动 / -shutdown 重启并带调试参数
+  SteamLauncher.cs          # 启动 / -shutdown 重启并带调试参数（经 explorer 代开临时快捷方式使 Steam 保持非管理员权限）
   SteamDiscovery.cs         # 注册表定位 steam.exe、进程检测与运行时长
   StartupIntegration.cs     # 可选 Steam 启动集成（启用/撤销/预览/状态）
-  AutoStartManager.cs       # SteamRelink 自身开机启动（HKCU Run\SteamRelink）
+  AutoStartManager.cs       # SteamRelink 自身开机启动（计划任务 ONLOGON Highest 优先 + Run 回退 + 旧 Run 自动迁移）
+  ToastNotifier.cs          # 自绘置顶非激活通知卡片（按当前 TrayIconStyle 绘制图标，多条向上堆叠，不依赖系统气泡缓存）
   AppSettings.cs            # 设置模型与 settings.json 读写（主界面/好友界面独立悬浮窗模式、旧版 OverlayMode 迁移、隐藏托盘、图标风格等）
   AppLog.cs                 # %LOCALAPPDATA%\SteamRelink\SteamRelink.log 轮转日志
   IconFactory.cs            # 运行时绘制 4 种圆形图标风格 × 状态色（默认经典=八木天线）与设置窗口图标
-  app.manifest              # asInvoker、longPathAware
+  app.manifest              # requireAdministrator（默认管理员运行）、longPathAware
   assets\app.ico            # 16~256px 多尺寸应用图标（经典八木天线）
 docs/                       # 界面、悬浮窗、托盘图标与右键菜单截图
 ```
 
 > `dist/` 与 `dist-framework-dependent/` 为构建输出，已加入 `.gitignore` 不纳入 Git 仓库；正式单文件 EXE 与 `LICENSE`、`THIRD-PARTY-NOTICES.txt` 通过 [GitHub Releases](https://github.com/Luoxuchan/SteamRelink/releases) 分发。
 
-核心 JS 载荷（在 Steam 的 `SharedJSContext` 中执行，带存在性检查与 try/catch）：
+核心 JS 载荷（在 Steam 的 `SharedJSContext` 中执行，带存在性检查与 try/catch；好友重连脚本另在 `g_FriendsUIApp.m_CMInterface` 未连接且非连接中时补调 `.Connect()`）：
 
 ```js
 SteamClient.User.Reconnect();
@@ -329,7 +336,15 @@ g_FriendsUIApp.Reconnect(); // Promise，catch 忽略
 ```
 ## 已验证记录
 
-### 构建 1008（关闭系统代理后的下载代理缓存修复，最终发布，2026-12-27，本机 Windows 150% DPI / Steam build 1797911173）
+### 构建 1009（代理恢复提速、自绘通知图标、管理员运行与启动集成横幅，2026-12-28，本机 Windows 150% DPI）
+
+- 构建产物：`dist\SteamRelink.exe` 为 **35,985,830 B（34.32 MiB）**，`FileVersion=1.0.1009.0`，`BuildNumber=1009`，SHA-256 `8804946D06DBADA3E3DF3D37C0ED2C5AD2FF860553D3514528A5FD3311BABE79`。
+- 代理修复短窗口与恢复实测：调用新 `TryRepairAsync` 同步窗口约 2.4 秒后返回，返回前注册表 `ProxyEnable` / `ProxyServer` 已恢复为原值（实测 `ProxyEnable=0` 准时恢复），无 `test_os_suspend` / 后台驻留假代理；`SteamMonitorService` 系统代理 ON→OFF 边沿在 1 秒内被捕获并触发立即回连。
+- 通知卡片实拍验证：自绘 `ToastForm` 在最上层显示且 `WS_EX_NOACTIVATE` 不抢焦点（修复 WinForms `ShowWithoutActivation` 下未保持 `HWND_TOPMOST` 的问题，改由 `SetWindowPos(HWND_TOPMOST, SWP_NOACTIVATE|SWP_SHOWWINDOW)` 显式置顶），窗口实测物理尺寸 561×156（374×104 逻辑像素 @150%）；屏幕实拍确认圆角深色卡片 + 左侧状态色条 + 当前 `TrayIconStyle=Classic` 对应的八木天线圆徽（横杆 + 左侧长反射器 + 蓝色有源振子 + 右侧两根渐短引向器），非系统缓存旧图标。
+- 启动集成横幅端到端实测：在独立程序集加载上下文中真实实例化 `SettingsForm` 并临时撤销启动集成——横幅在 `Shown` 后按条件自然显示（黄框、半透明黄底、标题与小字、`[启用]`/`[不再提醒]` 右侧按钮排版正常，客户区保持 750×900 物理像素 = 600 逻辑像素上限，窗口含外框 772×956）；点击 `[启用]` 无确认弹窗在约 150 ms 内直接 `StartupIntegration.Apply()` 完成、`FullyConfigured` 变为 `True` 且横幅自动隐藏；重新撤销后点击 `[不再提醒]`，`DismissIntegrationBanner` 写入 `settings.json` 持久化为 `true` 且横幅隐藏；测试完成后已自动还原启动集成启用状态与用户原 `settings.json`。
+- 权限、自启与在线实测：1009 正式 EXE 提权运行后，旧 `HKCU\...\Run\SteamRelink` 项被自动迁移到计划任务 `SteamRelink`（`RunLevel=Highest`，命令 `"<exe>" --tray`，旧 Run 值已删除）；进程令牌检查确认 SteamRelink `TokenIsElevated=1`（管理员）、Steam `TokenIsElevated=0`（普通权限），Steam CDP（8080）正常且状态 `Connected`。
+
+### 构建 1008（关闭系统代理后的下载代理缓存修复，历史版本 2026-12-27，本机 Windows 150% DPI / Steam build 1797911173）
 
 - 构建产物：`dist\SteamRelink.exe` 为 **35,978,647 B（34.31 MiB）**，`FileVersion=1.0.1008.0`，`LegalCopyright=Copyright (c) 2026 Luoxuchan`，SHA-256 `3C5284A2AF142E003E35CDA97480B9E82328786B2DBA72CFA8AAE05D254082A8`；`--help` 首行显示构建版本 1008，`--status` 退出码 0（`probe=Ready`、`online=True`）。
 - 根因验证：确认 Steam 工作线程调用 `WinHttp!WinHttpGetIEProxyConfigForCurrentUser`；当系统代理从开启切为关闭时 `lpszProxy` 返回空，`steamclient64.dll` 的 `0xfc1fe0` 提前跳到 `0xfc23fa`，跳过清标志与地址/端口重写；`0xfbd1d0` 判断静态代理只看地址字符串非空与端口非 0，因此仅清标志无效。仅 `ForceRefresh` / `ClearAllHTTPCaches` / `ForceTestConnectivity` / `InternetSetOption` 广播 / 伪造 `WM_POWERBROADCAST` / `SetProxyInfo` / `socks=127.0.0.1:7897` 均无法清掉内容客户端缓存。
