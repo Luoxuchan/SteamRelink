@@ -19,11 +19,11 @@ internal static class OverlayScripts
 {
     public const string MainVariant = "main";
     public const string FriendsVariant = "friends";
-    public const int ScriptVersion = 6;
+    public const int ScriptVersion = 8;
 
     private const string SyncTemplate = """
-(()=>{const CFG={variant:__VARIANT__,port:__PORT__,token:__TOKEN__,visible:__VISIBLE__,phase:__PHASE__,style:__STYLE__,html:__HTML__};try{
-if(!(window.__steamRelinkOverlay&&window.__steamRelinkOverlay.version===6&&document.getElementById('steamrelink-overlay-host'))){
+(()=>{const CFG={variant:__VARIANT__,port:__PORT__,token:__TOKEN__,visible:__VISIBLE__,phase:__PHASE__,style:__STYLE__,reconnectTtl:__RECON_TTL__,html:__HTML__};try{
+if(!(window.__steamRelinkOverlay&&window.__steamRelinkOverlay.version===__SCRIPT_VER__&&document.getElementById('steamrelink-overlay-host'))){
   try{const oldApi=window.__steamRelinkOverlay;if(oldApi&&typeof oldApi.destroy==='function')oldApi.destroy();const old=document.getElementById('steamrelink-overlay-host');if(old)old.remove();}catch(e){}
   try{delete window.__steamRelinkOverlay;}catch(e){}
   const host=document.createElement('div');host.id='steamrelink-overlay-host';
@@ -41,10 +41,13 @@ if(!(window.__steamRelinkOverlay&&window.__steamRelinkOverlay.version===6&&docum
   const label=shadow.querySelector('.sr-label');
   let lastClick=0;
   function ping(path){if(api.cfg.port&&api.cfg.token){try{fetch('http://127.0.0.1:'+api.cfg.port+path+'?token='+encodeURIComponent(api.cfg.token),{mode:'no-cors',cache:'no-store'}).catch(()=>{});}catch(e){}}}
+  function applyPhase(p){const titles={online:'Steam 已连接 · 左键重连，右键打开菜单',disconnected:'Steam 已断开 · 左键重新连接，右键打开菜单',reconnecting:'正在重新连接 Steam…（右键打开菜单）'};button.dataset.phase=p;button.title=titles[p]||titles.online;}
   button.addEventListener('click',ev=>{if(ev.button!==0)return;ev.preventDefault();ev.stopPropagation();
-    const now=Date.now();if(now-lastClick<700)return;lastClick=now;
+    const now=Date.now();
+    if(api&&api.reconnectDeadline>0&&now>api.reconnectDeadline){api.reconnectDeadline=0;api.cfg.phase='disconnected';}
+    if(now-lastClick<700)return;lastClick=now;
     ping('/reconnect');
-    button.dataset.phase='reconnecting';button.title='正在重新连接 Steam…（右键打开菜单）';
+    if(api){api.reconnectDeadline=Date.now()+20000;}applyPhase('reconnecting');
   });
   button.addEventListener('contextmenu',ev=>{ev.preventDefault();ev.stopPropagation();ping('/menu');});
   let layoutTimer=0,layoutInterval=0,layoutObserver=null,resizeHandler=null,lastTop=-1;
@@ -77,10 +80,15 @@ if(!(window.__steamRelinkOverlay&&window.__steamRelinkOverlay.version===6&&docum
     layoutInterval=setInterval(applyLayout,250);
   }
   applyLayout();
-  const api={version:6,host,button,cfg:{variant:CFG.variant,port:CFG.port,token:CFG.token,visible:!!CFG.visible,phase:CFG.phase||'online',style:CFG.style||'yagi'},isVisible(){return !!this.cfg.visible;},
-    update(next){Object.assign(this.cfg,next);const show=!!this.cfg.visible;host.style.setProperty('display',show?'block':'none','important');button.style.setProperty('display',show?'flex':'none','important');button.dataset.phase=this.cfg.phase||'online';button.dataset.icon=this.cfg.style||'yagi';applyLayout();const titles={online:'Steam 已连接 · 左键重连，右键打开菜单',disconnected:'Steam 已断开 · 左键重新连接，右键打开菜单',reconnecting:'正在重新连接 Steam…（右键打开菜单）'};button.title=titles[this.cfg.phase]||titles.online;if(label)label.textContent='回连';},
-    destroy(){try{if(layoutTimer)clearTimeout(layoutTimer);if(layoutInterval)clearInterval(layoutInterval);if(layoutObserver)layoutObserver.disconnect();if(resizeHandler)window.removeEventListener('resize',resizeHandler);host.remove();}catch(e){}try{delete window.__steamRelinkOverlay;}catch(e){}}
+  const api={version:__SCRIPT_VER__,host,button,reconnectDeadline:0,cfg:{variant:CFG.variant,port:CFG.port,token:CFG.token,visible:!!CFG.visible,phase:CFG.phase||'online',style:CFG.style||'yagi'},isVisible(){return !!this.cfg.visible;},
+    update(next){Object.assign(this.cfg,next);const show=!!this.cfg.visible;host.style.setProperty('display',show?'block':'none','important');button.style.setProperty('display',show?'flex':'none','important');this.reconnectDeadline=this.cfg.phase==='reconnecting'?Date.now()+Math.max(1000,this.cfg.reconnectTtl||20000):0;applyPhase(this.cfg.phase||'online');button.dataset.icon=this.cfg.style||'yagi';applyLayout();if(label)label.textContent='回连';},
+    destroy(){try{if(layoutTimer)clearTimeout(layoutTimer);if(layoutInterval)clearInterval(layoutInterval);if(watchdogTimer)clearInterval(watchdogTimer);if(layoutObserver)layoutObserver.disconnect();if(resizeHandler)window.removeEventListener('resize',resizeHandler);host.remove();}catch(e){}try{delete window.__steamRelinkOverlay;}catch(e){}}
   };
+  const watchdogTimer=setInterval(checkDeadline,1000);
+  function checkDeadline(){try{if(api&&api.cfg.phase==='reconnecting'&&api.reconnectDeadline>0&&Date.now()>api.reconnectDeadline){api.cfg.phase='disconnected';api.reconnectDeadline=0;applyPhase('disconnected');}}catch(e){}}
+  // Chrome throttles timers in hidden Steam pages; also check on hover/focus (events are not throttled).
+  button.addEventListener('pointerenter',checkDeadline);
+  button.addEventListener('focus',checkDeadline);
   window.__steamRelinkOverlay=api;
   document.documentElement.appendChild(host);
 }
@@ -142,15 +150,17 @@ const api=window.__steamRelinkOverlay;api.update(CFG);return JSON.stringify({ok:
                OverlayIconFactory.AllSvgMarkup + "<span class=\"sr-label\">回连</span></button>";
     }
 
-    public static string BuildSyncScript(string variant, int port, string token, bool visible, string phase, OverlayIconStyle iconStyle)
+    public static string BuildSyncScript(string variant, int port, string token, bool visible, string phase, OverlayIconStyle iconStyle, int reconnectTtlMs = 20000)
     {
         return SyncTemplate
+            .Replace("__SCRIPT_VER__", ScriptVersion.ToString(CultureInfo.InvariantCulture))
             .Replace("__VARIANT__", JsonSerializer.Serialize(variant))
             .Replace("__PORT__", port.ToString(CultureInfo.InvariantCulture))
             .Replace("__TOKEN__", JsonSerializer.Serialize(token))
             .Replace("__VISIBLE__", visible ? "true" : "false")
             .Replace("__PHASE__", JsonSerializer.Serialize(phase))
             .Replace("__STYLE__", JsonSerializer.Serialize(OverlayIconFactory.CssKey(iconStyle)))
+            .Replace("__RECON_TTL__", Math.Max(1000, reconnectTtlMs).ToString(CultureInfo.InvariantCulture))
             .Replace("__HTML__", JsonSerializer.Serialize(BuildHtml(variant)));
     }
 

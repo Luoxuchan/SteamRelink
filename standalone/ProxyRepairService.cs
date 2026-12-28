@@ -389,8 +389,9 @@ internal static class ProxyRepairService
         // HTTP requests discover direct configuration right before we trigger Reconnect.
         try
         {
-            await Task.Delay(220, CancellationToken.None).ConfigureAwait(false);
-            await CdpClient.ForceRefreshProxyAsync(port, CancellationToken.None).ConfigureAwait(false);
+            using var postCts = new CancellationTokenSource(2500);
+            await Task.Delay(220, postCts.Token).ConfigureAwait(false);
+            await CdpClient.ForceRefreshProxyAsync(port, postCts.Token).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
