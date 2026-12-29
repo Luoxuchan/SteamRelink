@@ -68,11 +68,12 @@ internal sealed class LocalCallbackServer : IDisposable
                 var parts = requestLine.Split(' ');
                 var target = parts.Length > 1 ? parts[1] : string.Empty;
 
+                var healthRequested = target == "/health?token=" + Token;
                 var reconnectRequested = target == "/reconnect?token=" + Token;
                 var menuRequested = target == "/menu?token=" + Token;
-                var authorized = reconnectRequested || menuRequested;
-                var status = authorized ? "204 No Content" : "404 Not Found";
-                var body = authorized ? string.Empty : "not found";
+                var authorized = healthRequested || reconnectRequested || menuRequested;
+                var status = !authorized ? "404 Not Found" : healthRequested ? "200 OK" : "204 No Content";
+                var body = healthRequested ? "ok" : authorized ? string.Empty : "not found";
                 var response =
                     $"HTTP/1.1 {status}\r\n" +
                     "Access-Control-Allow-Origin: *\r\n" +

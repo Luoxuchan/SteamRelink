@@ -5,5 +5,5 @@ namespace SteamRelink;
 /// </summary>
 internal static class BuildInfo
 {
-    public const string BuildNumber = "1014";
+    public const string BuildNumber = "1015";
 }

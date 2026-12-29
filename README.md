@@ -13,7 +13,7 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 
 ## 主要功能
 
-- **断联检测 + 自动回连**：每秒轮询 Steam 连接状态（1014 起每轮只拉取一次 CDP 目标列表并并行同步两处悬浮窗，单轮典型耗时由数秒降至毫秒级，托盘/菜单在悬浮窗同步前先更新），断联持续约 2 秒后触发通知并立即尝试回连一次；之后按设定周期重试（15 秒 / 30 秒 / 1 分钟 / 2 分钟 / 5 分钟，默认 30 秒）。每次尝试最多等待 12 秒（刷新代理缓存后 14 秒），恢复在线即判定成功；1014 起新增**最大重连超时 20 秒**（单次连续重连态硬上限）与执行工作超时（16 秒），即使状态在 `Disconnected`/`Waiting` 间抖动也会强制退出重连态回到实时检测结果，杜绝 Steam 已连接却卡在“正在重连”。
+- **断联检测 + 自动回连**：每秒轮询 Steam 连接状态（1014 起每轮只拉取一次 CDP 目标列表并并行同步两处悬浮窗，单轮典型耗时由数秒降至毫秒级，托盘/菜单在悬浮窗同步前先更新），断联持续约 2 秒后触发通知并立即尝试回连一次；之后按设定周期重试（15 秒 / 30 秒 / 1 分钟 / 2 分钟 / 5 分钟，默认 30 秒）。每次尝试最多等待 12 秒（刷新代理缓存后 14 秒），恢复在线即判定成功；1014 起新增**最大重连超时 20 秒**（单次连续重连态硬上限）与执行工作超时（16 秒），即使状态在 `Disconnected`/`Waiting` 间抖动也会强制退出重连态回到实时检测结果，杜绝 Steam 已连接却卡在“正在重连”。1015 起悬浮窗脚本升级 v9：统一用 `setPhase` 同步 `cfg.phase` 与按钮 DOM `data-phase`，点击先给 4 秒临时乐观期限，只有本地回调 `/reconnect` 真正返回 HTTP 2xx 才续期到 20 秒；看门狗直接检查按钮实际的 `dataset.phase`，并新增每 5 秒 `/health` 心跳与离线样式/提示——即使后台进程被结束，悬浮窗也会立即退出假重连态并提示后台未运行，不再永久显示“正在重新连接 Steam…”。
 - **关闭系统代理后的下载修复（1007 起，1009 快速重做为非挂起约 2.4 秒刷新）**：如果 Steam 是在系统代理开启时启动的，之后关闭系统代理去直连下载/更新，Steam 会缓存旧代理（例如 `127.0.0.1:7897`）导致显示“无互联网连接”。1009 起彻底放弃 `test_os_suspend`/`test_resume`（实测会主动断开当前已连接的 CM 并触发新的重连冷却）与后台驻留假代理：改为极短探测窗口内两次 `Network.ForceRefresh()` 触发非挂起代理重新发现，`finally` 中立即原样恢复注册表；同时新增**系统代理开启 → 关闭（ON→OFF）跳变即时感知**，一旦检测到代理被关闭立即清除失败退避与已完成标记并触发一轮自动回连，好友在线状态不再无谓等待数十秒；若 Steam 原生重连仍在冷却或 Connect Tokens 限流中，会读取 `connection_log.txt` 剩余等待时间并避开重复 `Reconnect()` 调用，防止耗尽 Connect Tokens 被推迟数分钟。
 - **Steam 内悬浮窗**：在 Steam 主窗口与好友列表的内部右上角显示“回连”悬浮窗，点击立即执行一次回连。显示方式按窗口独立设置，设置页分为 **Steam 主界面 / 好友界面** 两列，每列选项顺序为 **永不显示 / 断联时显示 / 常驻显示**；默认 **主界面断联时显示、好友界面常驻显示**。
   - 左键点击：立即执行一次回连；
@@ -24,7 +24,7 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 - **纯托盘运行**：取消主窗口，仅保留托盘图标与右键菜单；左键双击托盘图标或再次运行 exe 可打开设置窗口。可在设置中隐藏托盘图标（主界面或好友界面至少一个悬浮窗为「常驻显示」时允许开启）。
 - **紧凑设置窗口**：内容区引入滚动条，默认客户区高度 600 逻辑像素（100% 缩放下 600px，150% 缩放下 900px 物理像素），页头和底栏固定；支持鼠标滚轮（整格输入会平滑缓动滚动）以及右侧细滚动条的拖动/点击；窗口带 `WS_EX_COMPOSITED` 合成，快速拖动不拉丝；滚轮仅在指针位于本窗口可见区域时响应，不会穿透遮挡它的前台窗口。
 - **圆形多风格图标**：4 种圆形 Steam 风格图标可选，颜色表示连接状态；默认「经典」为抽象的白色八木天线（突出“连接”含义），同时作为 exe、窗口、标题栏和设置页的整个程序默认图标。
-- **构建版本号**：托盘/悬浮窗右键菜单、设置窗口标题栏与页脚显示构建版本；首次发布为 **1001**，当前代码构建为 **1014**（GitHub 最新 Release 为 v1.0.1011），以后每次发布构建 +1。
+- **构建版本号**：托盘/悬浮窗右键菜单、设置窗口标题栏与页脚显示构建版本；首次发布为 **1001**，当前代码构建为 **1015**（GitHub 最新 Release 为 v1.0.1011），以后每次发布构建 +1。
 - **默认管理员运行 + 低权限 Steam 启动隔离**：`app.manifest` 声明 `requireAdministrator`（避免修改快捷方式/启动项权限不足，并保证高权限托盘消息与计划任务自启正常）。程序自身提权运行，但启动/重启 Steam 时会先在工作目录外的 `%TEMP%\SteamRelink-launch` 生成带 `-cef-enable-debugging` 的临时快捷方式并交由 `explorer.exe` 代为打开，使 Steam 始终以普通（非管理员）权限运行，避免游戏或系统交互权限异常。
 - **启动集成横幅（随内容滚动）**：当 Steam 启动集成未启用时，**每次打开设置窗口**会在内容区顶部展示黄色边框、半透明黄色底色横幅（“启用 Steam 启动集成服务”/“下次启动 SteamRelink 时无需重启 Steam”）。1011 起该横幅与更新横幅都放在可滚动内容区内部，**向下滚动时随页面一起滚上去，不再固定占用页头下方区域**；窗口客户区始终为 600 逻辑像素高（150% 缩放下 900px 物理像素），滚动视口与右侧滚动条高度固定不变。右侧 `[启用]` 无二次确认直接修改并立即隐藏横幅；`[不再提醒]` 隐藏本次会话的横幅并将 `DismissIntegrationBanner=true` 持久保存（仅关闭启动黄色通知，下次打开设置页横幅仍会显示）；底部 `撤销` 成功后重置会话标记与 `DismissIntegrationBanner=false`，横幅立即重新出现并恢复启动黄色通知。程序启动时若启动集成未启用、`DismissIntegrationBanner=false` 且总通知开启，会弹出黄色主题自绘通知卡片，点击跳转打开设置页。
 - **GitHub 自动检查更新与一键自动更新（1011 新增）**：
@@ -208,9 +208,10 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 
 ## 构建版本规则
 
-- 当前构建版本：**1014**（定义在 `standalone\BuildInfo.cs` 的 `BuildInfo.BuildNumber`，并同步到 `SteamRelink.csproj` 的 `Version=1.0.1014` / `FileVersion=1.0.1014.0` / `AssemblyVersion=1.0.1014.0`；本次按需求仅推送 `main` 不发布 Release，远端 Release 仍为 `v1.0.1011`）。
+- 当前构建版本：**1015**（定义在 `standalone\BuildInfo.cs` 的 `BuildInfo.BuildNumber`，并同步到 `SteamRelink.csproj` 的 `Version=1.0.1015` / `FileVersion=1.0.1015.0` / `AssemblyVersion=1.0.1015.0`；本次按需求仅推送 `main` 不发布 Release，远端 Release 仍为 `v1.0.1011`）。
 - 以后每次发布新构建，都将 `BuildInfo.BuildNumber` 与 csproj 的版本字段同步 +1（使用根目录 `build-release.ps1` 可自动完成）；设置窗口标题栏、页脚，以及托盘/悬浮窗右键菜单都会自动读取并显示新版本号。
 - 构建记录：
+  - **1015**：根治“Steam 已连接但悬浮窗卡在正在重连”——经 CDP 取证确认 1014 后端超时/最大重连超时逻辑本身生效（日志多次按 12 秒超时退出重连态），用户看到的卡死是好友页悬浮窗前端 v8 的**相位分裂 bug**：点击时 `applyPhase('reconnecting')` 只改了按钮 DOM `data-phase` 与提示文案，没改 `api.cfg.phase`（仍为 `online`）；而后台进程后续被外部结束（无崩溃转储/异常事件/正常退出日志），看门狗判断条件只看 `cfg.phase==='reconnecting'` 永远为假，`reconnectDeadline` 过期约 69 分钟按钮仍永久卡在 `reconnecting` 橙色脉冲态，点击又发往已失效的旧端口静默失败。修复：① `LocalCallbackServer` 新增 `/health?token=` 健康检查路由（返回 `200` + `Access-Control-Allow-Origin: *`），`/reconnect`、`/menu` 响应也带 CORS 头。② 悬浮窗 v9：新增 `setPhase` 统一修改 `cfg.phase` 与 `applyPhase`；点击乐观进入 `reconnecting` 只给 4 秒临时期限，用 CORS `fetch`（`AbortController` 2 秒超时）请求 `/reconnect`，只有读到 `r.ok` 才延长到 20 秒并标记后台在线，请求失败立即退出重连态并标记 `dataset.backend='offline'`、提示“SteamRelink 后台未运行或未响应”；`checkDeadline` 直接检查按钮实际的 `button.dataset.phase==='reconnecting'`，同时检查 `backendOnline`；新增每 5 秒一次 `/health` 心跳（失联超 10 秒判离线），并在 `pointerenter`/`focus`/1s 定时器里兜底检查。③ 启动日志输出构建号便于核对运行版本。EXE 为 **36,002,207 B（34.33 MiB）**，SHA-256 `C1AB84A63EB860C5B5F4A06A5D6D4C9014DCEA38DC2C0AEA411FA379C3427834`。
   - **1014**：修复“Steam 已连接但程序长时间卡在重连中”的问题并新增最大重连超时——① CDP 检测优化：单轮只请求一次 `/json/list` 并复用目标句柄，去掉每次脚本求值后最长 500 ms 的 WebSocket 关闭握手阻塞（改为 `Abort`），两处悬浮窗改为基于同一目标列表并行同步，且**在悬浮窗同步前先发布托盘/菜单快照**（实测并行注入同步仅约 5–8 ms）。② 手动重连改进：超时计时从请求开始计算，完成后立即在 2.5 秒窗口内复核在线状态（已在线则立即完成，不再因代理缓存刷新过而强插重连等待），手动请求结束后以全新 `now` 重新读取连接状态；超时检查移到所有非 `Connected` 分支统一执行，短暂 `Waiting` 探测抖动不再误清断联追踪或重发断连通知。③ **最大重连超时 `MaxReconnectTimeout=20s`**：任何一次连续 `Reconnecting` 相位超过 20 秒即强制清除全部 pending 标志并回到实时检测状态（`Connected` 或 `Disconnected`），附超时通知与下次重试退避；代理/重连 RPC 工作整体另有 16 秒执行超时保护，代理恢复后的 `ForceRefresh` 也加上 2.5 秒上限（不再用 `CancellationToken.None`）。④ 悬浮窗脚本升级 v8（以 `ScriptVersion` 统一替换模板版本，避免版本号漂移导致旧闭包复用）：注入 `reconnectTtl` 与本地 `reconnectDeadline` 看门狗，超时未收到新相位自动回退到断联外观，并同时绑定定时器与 `pointerenter`/`focus` 事件检查以抵御 Steam 后台隐藏页面的 Chrome 定时器节流。EXE 为 **36,000,404 B（34.33 MiB）**，SHA-256 `443AF1A33797CD8DB693AEB3971FFDA57EAD2C3111113F3F37558258F66EF51C`（本地构建 1012/1013 为中间验证构建，未单独入库）。
   - **1001**：首个正式构建（设置滚动条、四种悬浮窗模式、悬浮窗右键菜单、隐藏托盘图标联动、无外发光闪电图标、多图标风格、经典八木天线默认图标）。
   - **1002**：重新发布可执行文件并确保嵌入经典八木天线 16～256 多尺寸图标（提取资源与 `assets\app.ico` 逐字节一致），同时通知 Windows Shell 刷新该 exe 的图标缓存。
@@ -310,8 +311,8 @@ build-release.ps1           # 一键发布：构建号自动递增 + 清理增�
 tools/Optimize-SingleFile.ps1 # 剥离 minidump DAC 资源并重排单文件包体绝对偏移（带自检）
 standalone/
   Directory.Build.targets   # 仅在自包含单文件发布时剔除 27 个未使用框架 DLL（不影响 dotnet build / 调试）
-  SteamRelink.csproj        # net10.0-windows WinExe，PerMonitorV2，应用图标，版本 1.0.1014，嵌入 LICENSE / THIRD-PARTY-NOTICES
-  BuildInfo.cs              # 构建版本号（1014，后续构建 +1）
+  SteamRelink.csproj        # net10.0-windows WinExe，PerMonitorV2，应用图标，版本 1.0.1015，嵌入 LICENSE / THIRD-PARTY-NOTICES
+  BuildInfo.cs              # 构建版本号（1015，后续构建 +1）
   Program.cs                # 入口：--apply-update 自更新替换前置分支、单实例、托盘上下文、CLI 模式（含 --check-update）
   TrayAppContext.cs         # 托盘图标颜色/风格/提示、动态右键菜单、启动确认流程、启动集成黄色提醒与自更新替换失败兜底通知、订阅更新状态刷新横幅、退出清理
   SteamMonitorService.cs    # 单一监测循环：断联状态机、自动/手动回连、通知分发、悬浮窗同步、代理缓存修复调度
@@ -350,6 +351,13 @@ g_FriendsUIApp.Reconnect(); // Promise，catch 忽略
 // 若 g_FriendsUIApp.m_DesktopApp.WebLogonManager.ReconnectNow() 存在也会调用
 ```
 ## 已验证记录
+
+### 构建 1015（悬浮窗卡“正在重连”根治与后台存活心跳，2026-12-29，本机 Steam build 1797911173 / Chrome 126）
+
+- 构建产物：`dist\SteamRelink.exe` 为 **36,002,207 B（34.33 MiB）**，`FileVersion=1.0.1015.0`，`BuildNumber=1015`，SHA-256 `C1AB84A63EB860C5B5F4A06A5D6D4C9014DCEA38DC2C0AEA411FA379C3427834`。
+- 上次修复核查：1014 后端状态机日志确认在 12-28 晚多次断联中均于约 12 秒按 `AttemptTimeout` 准时退出 `Reconnecting`（19:48～20:36 多次 `Reconnecting → Disconnected` 后第 4 次恢复 `Connected`）；但进程在 `21:39:47` 之后被外部终止（无正常退出日志、无 Application Error / WER 转储、无睡眠重启），开机自启计划任务从未触发（`LastTaskResult=267011`），后台不再运行。此时 CDP 实测好友页残留 v8 悬浮窗 `{"ver":8,"phase":"online","datasetPhase":"reconnecting","deadlineInMs":-4168417}`，证实卡死来自前端 DOM 相位与 `cfg.phase` 分裂 + 后端死亡后无人刷新。
+- 真实 Steam 好友列表页（`document.visibilityState="visible"`）11 项端到端测试全部通过：页面内 CORS `fetch` `/health` 返回 `200|true|ok`、错误 token 返回 `404|false`；回调服务存活时点击按钮真实触发 `/reconnect`（计数 `+1`），`dataset.phase` 与 `cfg.phase` 一致为 `reconnecting` 且 `reconnectDeadline` 续期至约 `19386 ms`；销毁回调服务模拟后台消失后，过期重连按钮触发 `pointerenter` 立即恢复 `disconnected|disconnected`，再次点击按钮在 `/reconnect` 连接失败时自动回到 `disconnected|disconnected` 且 `dataset.backend="offline"`，1.5 秒后仍稳定保持非重连态，tooltip 显示 `SteamRelink 后台未运行或未响应 · 请重新启动 SteamRelink`。
+- 正式托盘实测：启动 `dist\SteamRelink.exe --tray`（PID 132564）后日志输出 `监测服务已启动（构建 1015，端口 8080，自动回连=开，周期=30 秒）`，主界面与好友页两处悬浮窗均覆盖升级为 `ver=9`、`cfg.phase` 与 `domPhase` 一致（当前因系统代理 `127.0.0.1:7897` 节点返回 HTTP 502 / WebSocket 超时导致 Steam 本身真断联 `m_bConnected=false`，程序按周期退避重连并在 12 秒超时后正常回到 `Disconnected`）；测试全程未修改用户 `settings.json`、未重启 Steam。
 
 ### 构建 1014（检测提速、卡重连修复与最大重连超时，2026-12-28，本机 Steam build 1797911173 / Chrome 126）
 

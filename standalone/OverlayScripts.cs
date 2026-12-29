@@ -19,7 +19,7 @@ internal static class OverlayScripts
 {
     public const string MainVariant = "main";
     public const string FriendsVariant = "friends";
-    public const int ScriptVersion = 8;
+    public const int ScriptVersion = 9;
 
     private const string SyncTemplate = """
 (()=>{const CFG={variant:__VARIANT__,port:__PORT__,token:__TOKEN__,visible:__VISIBLE__,phase:__PHASE__,style:__STYLE__,reconnectTtl:__RECON_TTL__,html:__HTML__};try{
@@ -40,16 +40,35 @@ if(!(window.__steamRelinkOverlay&&window.__steamRelinkOverlay.version===__SCRIPT
   const button=shadow.querySelector('button');
   const label=shadow.querySelector('.sr-label');
   let lastClick=0;
-  function ping(path){if(api.cfg.port&&api.cfg.token){try{fetch('http://127.0.0.1:'+api.cfg.port+path+'?token='+encodeURIComponent(api.cfg.token),{mode:'no-cors',cache:'no-store'}).catch(()=>{});}catch(e){}}}
+  async function req(path,timeoutMs){
+    if(!api||!api.cfg.port||!api.cfg.token)return false;
+    const ctl=new AbortController();
+    const t=setTimeout(()=>{try{ctl.abort();}catch(e){}},timeoutMs||1800);
+    try{
+      const r=await fetch('http://127.0.0.1:'+api.cfg.port+path+'?token='+encodeURIComponent(api.cfg.token),{cache:'no-store',signal:ctl.signal});
+      return !!(r&&r.ok);
+    }catch(e){return false;}finally{clearTimeout(t);}
+  }
   function applyPhase(p){const titles={online:'Steam 已连接 · 左键重连，右键打开菜单',disconnected:'Steam 已断开 · 左键重新连接，右键打开菜单',reconnecting:'正在重新连接 Steam…（右键打开菜单）'};button.dataset.phase=p;button.title=titles[p]||titles.online;}
+  // Single helper that keeps BOTH cfg.phase and DOM dataset.phase in sync; never diverge.
+  function setPhase(p){if(api)api.cfg.phase=p;applyPhase(p);}
+  function renderBackendBadge(){const offline=!api||api.backendOnline===false;button.dataset.backend=offline?'offline':'online';if(offline){button.title='SteamRelink 后台未运行或未响应 · 请重新启动 SteamRelink';return;}const titles={online:'Steam 已连接 · 左键重连，右键打开菜单',disconnected:'Steam 已断开 · 左键重新连接，右键打开菜单',reconnecting:'正在重新连接 Steam…（右键打开菜单）'};button.title=titles[button.dataset.phase]||titles.online;}
+  function dropStaleReconnect(){if(button.dataset.phase==='reconnecting'){if(api)api.reconnectDeadline=0;setPhase('disconnected');}renderBackendBadge();}
   button.addEventListener('click',ev=>{if(ev.button!==0)return;ev.preventDefault();ev.stopPropagation();
     const now=Date.now();
-    if(api&&api.reconnectDeadline>0&&now>api.reconnectDeadline){api.reconnectDeadline=0;api.cfg.phase='disconnected';}
+    if(api&&api.reconnectDeadline>0&&now>api.reconnectDeadline)dropStaleReconnect();
     if(now-lastClick<700)return;lastClick=now;
-    ping('/reconnect');
-    if(api){api.reconnectDeadline=Date.now()+20000;}applyPhase('reconnecting');
+    // Optimistic short provisional phase ONLY; confirmed immediately by the actual /reconnect HTTP result.
+    if(api){api.reconnectDeadline=now+4000;api.backendOnline=true;}
+    setPhase('reconnecting');renderBackendBadge();
+    req('/reconnect',2000).then(ok=>{
+      if(!api)return;
+      if(ok){api.lastSeenAlive=Date.now();api.backendOnline=true;if(button.dataset.phase==='reconnecting')api.reconnectDeadline=Date.now()+20000;}
+      else{api.backendOnline=false;dropStaleReconnect();}
+      renderBackendBadge();
+    });
   });
-  button.addEventListener('contextmenu',ev=>{ev.preventDefault();ev.stopPropagation();ping('/menu');});
+  button.addEventListener('contextmenu',ev=>{ev.preventDefault();ev.stopPropagation();if(api)req('/menu',1800);});
   let layoutTimer=0,layoutInterval=0,layoutObserver=null,resizeHandler=null,lastTop=-1;
   function calcFriendsShift(){
     if(!isFriends)return 0;
@@ -80,13 +99,35 @@ if(!(window.__steamRelinkOverlay&&window.__steamRelinkOverlay.version===__SCRIPT
     layoutInterval=setInterval(applyLayout,250);
   }
   applyLayout();
-  const api={version:__SCRIPT_VER__,host,button,reconnectDeadline:0,cfg:{variant:CFG.variant,port:CFG.port,token:CFG.token,visible:!!CFG.visible,phase:CFG.phase||'online',style:CFG.style||'yagi'},isVisible(){return !!this.cfg.visible;},
-    update(next){Object.assign(this.cfg,next);const show=!!this.cfg.visible;host.style.setProperty('display',show?'block':'none','important');button.style.setProperty('display',show?'flex':'none','important');this.reconnectDeadline=this.cfg.phase==='reconnecting'?Date.now()+Math.max(1000,this.cfg.reconnectTtl||20000):0;applyPhase(this.cfg.phase||'online');button.dataset.icon=this.cfg.style||'yagi';applyLayout();if(label)label.textContent='回连';},
-    destroy(){try{if(layoutTimer)clearTimeout(layoutTimer);if(layoutInterval)clearInterval(layoutInterval);if(watchdogTimer)clearInterval(watchdogTimer);if(layoutObserver)layoutObserver.disconnect();if(resizeHandler)window.removeEventListener('resize',resizeHandler);host.remove();}catch(e){}try{delete window.__steamRelinkOverlay;}catch(e){}}
+  const api={version:__SCRIPT_VER__,host,button,reconnectDeadline:0,lastSeenAlive:Date.now(),backendOnline:true,cfg:{variant:CFG.variant,port:CFG.port,token:CFG.token,visible:!!CFG.visible,phase:CFG.phase||'online',style:CFG.style||'yagi'},isVisible(){return !!this.cfg.visible;},
+    update(next){Object.assign(this.cfg,next);this.lastSeenAlive=Date.now();this.backendOnline=true;this.reconnectDeadline=this.cfg.phase==='reconnecting'?Date.now()+Math.max(1000,this.cfg.reconnectTtl||20000):0;const show=!!this.cfg.visible;host.style.setProperty('display',show?'block':'none','important');button.style.setProperty('display',show?'flex':'none','important');applyPhase(this.cfg.phase||'online');button.dataset.icon=this.cfg.style||'yagi';renderBackendBadge();applyLayout();if(label)label.textContent='回连';},
+    destroy(){try{if(layoutTimer)clearTimeout(layoutTimer);if(layoutInterval)clearInterval(layoutInterval);if(watchdogTimer)clearInterval(watchdogTimer);if(heartbeatTimer)clearInterval(heartbeatTimer);if(layoutObserver)layoutObserver.disconnect();if(resizeHandler)window.removeEventListener('resize',resizeHandler);host.remove();}catch(e){}try{delete window.__steamRelinkOverlay;}catch(e){}}
   };
+  function checkDeadline(){
+    try{
+      // Check the ACTUAL displayed phase on the button (never only cfg.phase, which could diverge).
+      if(button.dataset.phase==='reconnecting'){
+        if(api.reconnectDeadline>0&&Date.now()>api.reconnectDeadline){api.reconnectDeadline=0;setPhase('disconnected');}
+        if(!api.backendOnline){api.reconnectDeadline=0;setPhase('disconnected');}
+      }
+      // Timer throttling in hidden pages can delay periodic checks; if long since last contact, re-probe on activity.
+      if(Date.now()-api.lastSeenAlive>15000)heartbeat();
+      renderBackendBadge();
+    }catch(e){}
+  }
+  let hbBusy=false;
+  async function heartbeat(){
+    if(hbBusy||!api)return;hbBusy=true;
+    try{
+      const ok=await req('/health',1800);
+      const now=Date.now();
+      if(ok){api.lastSeenAlive=now;api.backendOnline=true;}
+      else if(now-api.lastSeenAlive>10000){api.backendOnline=false;dropStaleReconnect();}
+      renderBackendBadge();
+    }finally{hbBusy=false;}
+  }
   const watchdogTimer=setInterval(checkDeadline,1000);
-  function checkDeadline(){try{if(api&&api.cfg.phase==='reconnecting'&&api.reconnectDeadline>0&&Date.now()>api.reconnectDeadline){api.cfg.phase='disconnected';api.reconnectDeadline=0;applyPhase('disconnected');}}catch(e){}}
-  // Chrome throttles timers in hidden Steam pages; also check on hover/focus (events are not throttled).
+  const heartbeatTimer=setInterval(heartbeat,5000);
   button.addEventListener('pointerenter',checkDeadline);
   button.addEventListener('focus',checkDeadline);
   window.__steamRelinkOverlay=api;
@@ -131,6 +172,8 @@ const api=window.__steamRelinkOverlay;api.update(CFG);return JSON.stringify({ok:
   button[data-phase="disconnected"] svg { color: #f5a623; }
   button[data-phase="reconnecting"] { border-color: rgba(245,166,35,.85); color: #ffe0a8; }
   button[data-phase="reconnecting"] svg { color: #f5a623; animation: sr-pulse .8s ease-in-out infinite alternate; }
+  button[data-backend="offline"] { border-color: rgba(150,160,175,.5); color: #aeb8c4; }
+  button[data-backend="offline"] svg { color: #8f9baa; animation: none; }
   @keyframes sr-pulse { from { opacity: .45; } to { opacity: 1; } }
   button.compact { width: 30px; height: 28px; padding: 0; border-radius: 7px; }
 </style>

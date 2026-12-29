@@ -242,7 +242,7 @@ internal sealed class SteamMonitorService : IDisposable
 
     private async Task RunLoopAsync()
     {
-        AppLog.Info($"监测服务已启动（端口 {_port}，自动回连={(_settings.AutoReconnect ? "开" : "关")}，周期={_settings.NormalizedPeriod()} 秒）");
+        AppLog.Info($"监测服务已启动（构建 {BuildInfo.BuildNumber}，端口 {_port}，自动回连={(_settings.AutoReconnect ? "开" : "关")}，周期={_settings.NormalizedPeriod()} 秒）");
         while (!_cts.IsCancellationRequested)
         {
             try
