@@ -88,6 +88,7 @@ internal sealed class TrayAppContext : ApplicationContext
             await RunStartupFlowAsync();
         };
         _startupTimer.Start();
+        ProcessGuardian.StartForMainProcess(port);
 
         // Watch for a second instance asking us to surface the settings window.
         var watcher = new Thread(WatchShowEvent) { IsBackground = true, Name = "SteamRelinkShowWatcher" };
@@ -555,11 +556,22 @@ internal sealed class TrayAppContext : ApplicationContext
         if (_exited)
             return;
         _exited = true;
+        // Mark normal exit immediately so the guardian never restarts a user-quit instance.
+        ProcessGuardian.MarkGracefulExit();
         try { _startupTimer.Stop(); _startupTimer.Dispose(); } catch { }
         try { _tray.Visible = false; } catch { }
 
-        try { await _service.StopAsync(); } catch { }
-        try { ProxyRepairService.Shutdown(); } catch { }
+        try
+        {
+            Task cleanup = Task.Run(async () =>
+            {
+                try { await _service.StopAsync(); } catch { }
+                try { ProxyRepairService.Shutdown(); } catch { }
+            });
+            // Hard ceiling of 4s so cleanup can never hang the app or trigger watchdog false positives.
+            await Task.WhenAny(cleanup, Task.Delay(4000));
+        }
+        catch { }
 
         try { _service.Dispose(); } catch { }
         try { _callback.Dispose(); } catch { }
@@ -575,6 +587,7 @@ internal sealed class TrayAppContext : ApplicationContext
         {
             // Ignore shutdown cleanup races.
         }
+        ProcessGuardian.StopLocalHeartbeatForExit();
         ExitThread();
     }
 }

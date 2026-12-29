@@ -271,6 +271,7 @@ internal sealed class SteamMonitorService : IDisposable
 
     private async Task TickAsync()
     {
+        ProcessGuardian.ReportLoopHeartbeat();
         var ct = _cts.Token;
 
         if (_proxyRepairDoneKey is not null)

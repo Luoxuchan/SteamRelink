@@ -19,7 +19,7 @@ internal static class OverlayScripts
 {
     public const string MainVariant = "main";
     public const string FriendsVariant = "friends";
-    public const int ScriptVersion = 9;
+    public const int ScriptVersion = 10;
 
     private const string SyncTemplate = """
 (()=>{const CFG={variant:__VARIANT__,port:__PORT__,token:__TOKEN__,visible:__VISIBLE__,phase:__PHASE__,style:__STYLE__,reconnectTtl:__RECON_TTL__,html:__HTML__};try{
@@ -121,8 +121,8 @@ if(!(window.__steamRelinkOverlay&&window.__steamRelinkOverlay.version===__SCRIPT
     try{
       const ok=await req('/health',1800);
       const now=Date.now();
-      if(ok){api.lastSeenAlive=now;api.backendOnline=true;}
-      else if(now-api.lastSeenAlive>10000){api.backendOnline=false;dropStaleReconnect();}
+      if(ok){api.lastSeenAlive=now;api.backendOnline=true;if(api.cfg.visible&&host.style.display==='none'&&button.dataset.backend==='offline')host.style.setProperty('display','block','important');}
+      else if(now-api.lastSeenAlive>10000){api.backendOnline=false;dropStaleReconnect();if(now-api.lastSeenAlive>30000)host.style.setProperty('display','none','important');}
       renderBackendBadge();
     }finally{hbBusy=false;}
   }

@@ -13,10 +13,10 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
-    <Version>1.0.1015</Version>
-    <FileVersion>1.0.1015.0</FileVersion>
-    <AssemblyVersion>1.0.1015.0</AssemblyVersion>
-    <InformationalVersion>1.0.1015</InformationalVersion>
+    <Version>1.0.1016</Version>
+    <FileVersion>1.0.1016.0</FileVersion>
+    <AssemblyVersion>1.0.1016.0</AssemblyVersion>
+    <InformationalVersion>1.0.1016</InformationalVersion>
     <Product>SteamRelink</Product>
     <AssemblyTitle>SteamRelink</AssemblyTitle>
     <Company>Luoxuchan</Company>

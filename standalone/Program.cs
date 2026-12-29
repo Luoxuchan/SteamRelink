@@ -18,6 +18,9 @@ internal static class Program
         if (args.Any(a => a.Equals("--apply-update", StringComparison.OrdinalIgnoreCase)))
             return UpdateService.RunApplyUpdateMode(args);
 
+        if (args.Any(a => a.Equals("--watchdog", StringComparison.OrdinalIgnoreCase)))
+            return ProcessGuardian.RunWatchdogMode(args);
+
         var port = CdpClient.DefaultPort;
         var startInTray = false;
         string? consoleMode = null;
@@ -65,6 +68,7 @@ internal static class Program
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => AppLog.Error("UI 线程异常：" + e.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => AppLog.Error("未处理异常：" + e.ExceptionObject);
+        Application.ApplicationExit += (_, _) => ProcessGuardian.MarkGracefulExit();
 
         using var mutex = new Mutex(initiallyOwned: true, name: @"Local\SteamRelink.SingleInstance", createdNew: out var createdNew);
         using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\SteamRelink.ShowWindow");
@@ -77,6 +81,7 @@ internal static class Program
 
         using var context = new TrayAppContext(port, startInTray, showEvent);
         Application.Run(context);
+        ProcessGuardian.MarkGracefulExit();
         ProxyRepairService.Shutdown();
         AppLog.Info("SteamRelink 已退出");
         return 0;
