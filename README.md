@@ -24,7 +24,7 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 - **纯托盘运行**：取消主窗口，仅保留托盘图标与右键菜单；左键双击托盘图标或再次运行 exe 可打开设置窗口。可在设置中隐藏托盘图标（主界面或好友界面至少一个悬浮窗为「常驻显示」时允许开启）。
 - **紧凑设置窗口**：内容区引入滚动条，默认客户区高度 600 逻辑像素（100% 缩放下 600px，150% 缩放下 900px 物理像素），页头和底栏固定；支持鼠标滚轮（整格输入会平滑缓动滚动）以及右侧细滚动条的拖动/点击；窗口带 `WS_EX_COMPOSITED` 合成，快速拖动不拉丝；滚轮仅在指针位于本窗口可见区域时响应，不会穿透遮挡它的前台窗口。
 - **圆形多风格图标**：4 种圆形 Steam 风格图标可选，颜色表示连接状态；默认「经典」为抽象的白色八木天线（突出“连接”含义），同时作为 exe、窗口、标题栏和设置页的整个程序默认图标。
-- **构建版本号**：托盘/悬浮窗右键菜单、设置窗口标题栏与页脚显示构建版本；首次发布为 **1001**，当前代码构建为 **1016**（GitHub 最新 Release 为 v1.0.1011），以后每次发布构建 +1。
+- **构建版本号**：托盘/悬浮窗右键菜单、设置窗口标题栏与页脚显示构建版本；首次发布为 **1001**，当前代码构建为 **1016**（GitHub 最新 Release 为 v1.0.1016），以后每次发布构建 +1。
 - **默认管理员运行 + 低权限 Steam 启动隔离**：`app.manifest` 声明 `requireAdministrator`（避免修改快捷方式/启动项权限不足，并保证高权限托盘消息与计划任务自启正常）。程序自身提权运行，但启动/重启 Steam 时会先在工作目录外的 `%TEMP%\SteamRelink-launch` 生成带 `-cef-enable-debugging` 的临时快捷方式并交由 `explorer.exe` 代为打开，使 Steam 始终以普通（非管理员）权限运行，避免游戏或系统交互权限异常。
 - **启动集成横幅（随内容滚动）**：当 Steam 启动集成未启用时，**每次打开设置窗口**会在内容区顶部展示黄色边框、半透明黄色底色横幅（“启用 Steam 启动集成服务”/“下次启动 SteamRelink 时无需重启 Steam”）。1011 起该横幅与更新横幅都放在可滚动内容区内部，**向下滚动时随页面一起滚上去，不再固定占用页头下方区域**；窗口客户区始终为 600 逻辑像素高（150% 缩放下 900px 物理像素），滚动视口与右侧滚动条高度固定不变。右侧 `[启用]` 无二次确认直接修改并立即隐藏横幅；`[不再提醒]` 隐藏本次会话的横幅并将 `DismissIntegrationBanner=true` 持久保存（仅关闭启动黄色通知，下次打开设置页横幅仍会显示）；底部 `撤销` 成功后重置会话标记与 `DismissIntegrationBanner=false`，横幅立即重新出现并恢复启动黄色通知。程序启动时若启动集成未启用、`DismissIntegrationBanner=false` 且总通知开启，会弹出黄色主题自绘通知卡片，点击跳转打开设置页。
 - **GitHub 自动检查更新与一键自动更新（1011 新增）**：
@@ -208,9 +208,10 @@ SteamRelink 是一个独立的 Windows 托盘小程序（不是 Steam 插件，�
 
 ## 构建版本规则
 
-- 当前构建版本：**1015**（定义在 `standalone\BuildInfo.cs` 的 `BuildInfo.BuildNumber`，并同步到 `SteamRelink.csproj` 的 `Version=1.0.1015` / `FileVersion=1.0.1015.0` / `AssemblyVersion=1.0.1015.0`；本次按需求仅推送 `main` 不发布 Release，远端 Release 仍为 `v1.0.1011`）。
+- 当前构建版本：**1016**（定义在 `standalone\BuildInfo.cs` 的 `BuildInfo.BuildNumber`，并同步到 `SteamRelink.csproj` 的 `Version=1.0.1016` / `FileVersion=1.0.1016.0` / `AssemblyVersion=1.0.1016.0`）。
 - 以后每次发布新构建，都将 `BuildInfo.BuildNumber` 与 csproj 的版本字段同步 +1（使用根目录 `build-release.ps1` 可自动完成）；设置窗口标题栏、页脚，以及托盘/悬浮窗右键菜单都会自动读取并显示新版本号。
 - 构建记录：
+  - **1016**：独立守护进程与双路心跳自愈、悬浮窗 v10 失联自动隐藏（独立守护复制在 `%LOCALAPPDATA%\SteamRelink\Guardian\` 下并经 WMI 脱离外部 Job 启动；非主动退出自动清理孤儿悬浮窗并限频拉起新主进程，UI/监测心跳超阈值判卡死并恢复；GracefulExit 事件+磁盘标记区分主动退出，`ExitApp` 清理加 4 秒硬上限）。EXE 为 **36,008,235 B（34.34 MiB）**，SHA-256 `BDB6E7ED9D77F53167B210503E664E1846D726016BEB46EF5F8225E544BEA120`。
   - **1015**：根治“Steam 已连接但悬浮窗卡在正在重连”——经 CDP 取证确认 1014 后端超时/最大重连超时逻辑本身生效（日志多次按 12 秒超时退出重连态），用户看到的卡死是好友页悬浮窗前端 v8 的**相位分裂 bug**：点击时 `applyPhase('reconnecting')` 只改了按钮 DOM `data-phase` 与提示文案，没改 `api.cfg.phase`（仍为 `online`）；而后台进程后续被外部结束（无崩溃转储/异常事件/正常退出日志），看门狗判断条件只看 `cfg.phase==='reconnecting'` 永远为假，`reconnectDeadline` 过期约 69 分钟按钮仍永久卡在 `reconnecting` 橙色脉冲态，点击又发往已失效的旧端口静默失败。修复：① `LocalCallbackServer` 新增 `/health?token=` 健康检查路由（返回 `200` + `Access-Control-Allow-Origin: *`），`/reconnect`、`/menu` 响应也带 CORS 头。② 悬浮窗 v9：新增 `setPhase` 统一修改 `cfg.phase` 与 `applyPhase`；点击乐观进入 `reconnecting` 只给 4 秒临时期限，用 CORS `fetch`（`AbortController` 2 秒超时）请求 `/reconnect`，只有读到 `r.ok` 才延长到 20 秒并标记后台在线，请求失败立即退出重连态并标记 `dataset.backend='offline'`、提示“SteamRelink 后台未运行或未响应”；`checkDeadline` 直接检查按钮实际的 `button.dataset.phase==='reconnecting'`，同时检查 `backendOnline`；新增每 5 秒一次 `/health` 心跳（失联超 10 秒判离线），并在 `pointerenter`/`focus`/1s 定时器里兜底检查。③ 启动日志输出构建号便于核对运行版本。EXE 为 **36,002,207 B（34.33 MiB）**，SHA-256 `C1AB84A63EB860C5B5F4A06A5D6D4C9014DCEA38DC2C0AEA411FA379C3427834`。
   - **1014**：修复“Steam 已连接但程序长时间卡在重连中”的问题并新增最大重连超时——① CDP 检测优化：单轮只请求一次 `/json/list` 并复用目标句柄，去掉每次脚本求值后最长 500 ms 的 WebSocket 关闭握手阻塞（改为 `Abort`），两处悬浮窗改为基于同一目标列表并行同步，且**在悬浮窗同步前先发布托盘/菜单快照**（实测并行注入同步仅约 5–8 ms）。② 手动重连改进：超时计时从请求开始计算，完成后立即在 2.5 秒窗口内复核在线状态（已在线则立即完成，不再因代理缓存刷新过而强插重连等待），手动请求结束后以全新 `now` 重新读取连接状态；超时检查移到所有非 `Connected` 分支统一执行，短暂 `Waiting` 探测抖动不再误清断联追踪或重发断连通知。③ **最大重连超时 `MaxReconnectTimeout=20s`**：任何一次连续 `Reconnecting` 相位超过 20 秒即强制清除全部 pending 标志并回到实时检测状态（`Connected` 或 `Disconnected`），附超时通知与下次重试退避；代理/重连 RPC 工作整体另有 16 秒执行超时保护，代理恢复后的 `ForceRefresh` 也加上 2.5 秒上限（不再用 `CancellationToken.None`）。④ 悬浮窗脚本升级 v8（以 `ScriptVersion` 统一替换模板版本，避免版本号漂移导致旧闭包复用）：注入 `reconnectTtl` 与本地 `reconnectDeadline` 看门狗，超时未收到新相位自动回退到断联外观，并同时绑定定时器与 `pointerenter`/`focus` 事件检查以抵御 Steam 后台隐藏页面的 Chrome 定时器节流。EXE 为 **36,000,404 B（34.33 MiB）**，SHA-256 `443AF1A33797CD8DB693AEB3971FFDA57EAD2C3111113F3F37558258F66EF51C`（本地构建 1012/1013 为中间验证构建，未单独入库）。
   - **1001**：首个正式构建（设置滚动条、四种悬浮窗模式、悬浮窗右键菜单、隐藏托盘图标联动、无外发光闪电图标、多图标风格、经典八木天线默认图标）。
@@ -311,8 +312,8 @@ build-release.ps1           # 一键发布：构建号自动递增 + 清理增�
 tools/Optimize-SingleFile.ps1 # 剥离 minidump DAC 资源并重排单文件包体绝对偏移（带自检）
 standalone/
   Directory.Build.targets   # 仅在自包含单文件发布时剔除 27 个未使用框架 DLL（不影响 dotnet build / 调试）
-  SteamRelink.csproj        # net10.0-windows WinExe，PerMonitorV2，应用图标，版本 1.0.1015，嵌入 LICENSE / THIRD-PARTY-NOTICES
-  BuildInfo.cs              # 构建版本号（1015，后续构建 +1）
+  SteamRelink.csproj        # net10.0-windows WinExe，PerMonitorV2，应用图标，版本 1.0.1016，嵌入 LICENSE / THIRD-PARTY-NOTICES
+  BuildInfo.cs              # 构建版本号（1016，后续构建 +1）
   Program.cs                # 入口：--apply-update 自更新替换前置分支、单实例、托盘上下文、CLI 模式（含 --check-update）
   TrayAppContext.cs         # 托盘图标颜色/风格/提示、动态右键菜单、启动确认流程、启动集成黄色提醒与自更新替换失败兜底通知、订阅更新状态刷新横幅、退出清理
   SteamMonitorService.cs    # 单一监测循环：断联状态机、自动/手动回连、通知分发、悬浮窗同步、代理缓存修复调度
